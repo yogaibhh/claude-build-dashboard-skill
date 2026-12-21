@@ -8,6 +8,7 @@ description: Builds an interactive Excel dashboard (optionally published as a na
   build, make or visualize a dashboard, KPI report or filterable report from a spreadsheet
   or data file, or says "buat dashboard", "bikin dashboard excel", "buatkan laporan KPI",
   "visualisasikan data ini", or "publish to Google Sheets".
+license: MIT
 argument-hint: "<data file | folder> [--sheets] [--out <dir>] [--lang id]"
 allowed-tools: Bash(python *), Bash(python3 *), Bash(py *), PowerShell(python *), PowerShell(py *), mcp__claude_ai_Google_Drive__create_file, mcp__claude_ai_Google_Drive__search_files
 ---

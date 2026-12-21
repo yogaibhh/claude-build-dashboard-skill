@@ -131,4 +131,4 @@ Not tested automatically:
 
 ## License
 
-No license file yet. Until one is added, all rights are reserved by the author.
+[MIT](LICENSE) © 2026 Muhamad Yoga Ibrahim
