@@ -1,7 +1,7 @@
 # Chart & KPI selection catalog
 
-Read `profile.json` from `scripts/profile_for_dashboard.py`, then apply these rules to
-build the Step 3 plan. This catalog governs WHAT to show; `interactive-filter.md` governs
+`scripts/suggest_spec.py` applies these rules to `profile.json` to draft the spec; use
+them again when you review and adjust that draft in Step 3. This catalog governs WHAT to show; `interactive-filter.md` governs
 HOW it becomes interactive.
 
 ## KPI cards (cap: 4–6)
@@ -27,7 +27,7 @@ HOW it becomes interactive.
 | categorical column (2–15 distinct) + numeric measure | Bar (labels long or >8 categories) or column (short labels, ≤8) | Sort descending by value; direct data labels instead of a busy value axis. |
 | categorical column (>15 distinct) + numeric measure | Bar, top-N (default 10) + "Other" | If "Other" exceeds 20% of the total, say so in the report — it means the long tail is material and the cutoff should be reconsidered. |
 | two categorical dimensions (e.g. channel × year) + numeric measure | Stacked or grouped column | Stacked when parts naturally sum to a whole; grouped when comparing independent magnitudes. |
-| ranked entities (top SKUs, top customers, ...) | Horizontal bar, top 10 | Matches the existing FMCG "Top_SKU" pattern. |
+| ranked entities (top SKUs, top customers, ...) | Horizontal bar, top 10 | A long tail goes into one "Other" bar. |
 | numeric measure alone, no groupable dimension | KPI card only | Not every measure needs a chart. |
 
 If more candidates qualify than the cap allows, keep the ones with the clearest business

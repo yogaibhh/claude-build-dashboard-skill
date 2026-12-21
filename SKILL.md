@@ -1,155 +1,152 @@
 ---
-description: Builds an interactive dashboard (Excel, optionally published as a native
-  Google Sheet) from a dataset. Profiles the data, proposes a plan of KPI cards, charts,
-  and a dropdown-driven filter, and waits for confirmation before generating anything.
-  The filter is a real data-validation dropdown wired to SUMIFS/AVERAGEIFS formulas that
-  drive the KPI cards and charts - genuinely interactive, not static snapshots. Reuses
-  precomputed aggregate tables + kpis.json when present (e.g. a prior /clean-data or
-  analysis output), otherwise derives them from raw/cleaned rows itself. Use when the user
-  says buat dashboard, build a dashboard, bikin dashboard excel, visualize this data,
-  buatkan laporan KPI, publish to Google Sheets, or wants an interactive filterable report
-  from a spreadsheet/CSV/Parquet dataset.
-argument-hint: "<data file | folder> [--sheets] [--out <dir>]"
-allowed-tools: Bash(python *), Bash(py *), PowerShell(python *), PowerShell(py *), mcp__claude_ai_Google_Drive__create_file, mcp__claude_ai_Google_Drive__search_files
+name: build-dashboard
+description: Builds an interactive Excel dashboard (optionally published as a native Google
+  Sheet) from a CSV, Excel, Parquet or JSON dataset. Profiles the data, drafts KPI cards,
+  charts and one dropdown filter, shows the plan and waits for confirmation, then builds the
+  workbook with a tested engine where the dropdown really drives SUMIFS formulas behind the
+  cards and charts, and verifies those formulas in LibreOffice. Use when the user asks to
+  build, make or visualize a dashboard, KPI report or filterable report from a spreadsheet
+  or data file, or says "buat dashboard", "bikin dashboard excel", "buatkan laporan KPI",
+  "visualisasikan data ini", or "publish to Google Sheets".
+argument-hint: "<data file | folder> [--sheets] [--out <dir>] [--lang id]"
+allowed-tools: Bash(python *), Bash(python3 *), Bash(py *), PowerShell(python *), PowerShell(py *), mcp__claude_ai_Google_Drive__create_file, mcp__claude_ai_Google_Drive__search_files
 ---
 
-# build-dashboard — dynamic interactive dashboard builder
+# build-dashboard: interactive dashboard builder
+
+`SKILL_DIR` below means the folder that holds this file (`${CLAUDE_SKILL_DIR}` in Claude
+Code; on claude.ai, the folder the skill was uploaded to). Run scripts with whichever
+Python command works (`python`, `python3`, or `py -3.12` on Windows).
 
 ## Contract
 
-- **Input**: `$ARGUMENTS` = a data file or folder. Optional `--sheets` publishes to Google
-  Sheets in addition to the local file. Optional `--out <dir>` overrides the output root.
-- **Output** (under `<dataset_dir>\dashboard\`): `<name>_dashboard.xlsx`,
-  `build_dashboard_<slug>.py` (reproducible), `dashboard_report.md`, `profile.json`, and
-  (if `--sheets`) a Google Sheets link.
-- **Mandatory preview gate**: unlike a full-auto skill, this one ALWAYS stops after Step 3
-  and posts its plan in chat, waiting for explicit confirmation before writing any file.
-  Dashboard composition is a judgment call, not an objective rule — the user gets to react.
-- **Genuinely interactive, not decorative**: every dashboard includes one dropdown filter
-  (data-validation cell) that actually drives formulas feeding the KPI cards and at least
-  one chart's source table. A dashboard with charts that don't respond to anything is not
-  an acceptable output of this skill.
-- Additive-only, same as `/clean-data`: never modify the input data files.
+- **Input**: a data file or folder. `--sheets` also publishes to Google Sheets.
+  `--out <dir>` changes the output folder (default `<dataset_dir>/dashboard/`).
+  `--lang id` gives the workbook Indonesian labels; also use it when the user writes in
+  Indonesian, unless they ask otherwise.
+- **Output** in the output folder: `<name>_dashboard.xlsx`, `<name>_dashboard.manifest.json`,
+  `dashboard_spec.json` (the confirmed plan; rebuilding is one command), `profile.json`,
+  `dashboard_report.md`, `preview/` (PNG of the dashboard), and a Google Sheets link if
+  published.
+- **Preview gate, always**: stop after the plan (Step 4) and wait for the user's go before
+  writing the workbook. Dashboard composition is a judgment call; the user gets to react.
+- **Really interactive**: one data-validation dropdown drives the formulas behind the KPI
+  cards and the filter-reactive charts. Charts that respond to nothing are not this skill's
+  output.
+- **Never modify the input data.**
 
 ## Pipeline
 
-### Step 0 — Dependencies
+### Step 0: Dependencies
 
-Run `python "${CLAUDE_SKILL_DIR}/scripts/check_deps.py" --formats <detected>` (add
-`parquet` only if a `.parquet` file is in scope). `pandas`/`xlsxwriter`/`openpyxl` are
-normally already present. If a package fails to install or crashes at import (binary wheel
-issue on an alpha Python), switch the whole run to `py -3.12`, same fallback convention as
-`/clean-data`. Never needed: matplotlib, python-docx, python-pptx, xlwings — out of scope.
+`python SKILL_DIR/scripts/check_deps.py --formats tabular` (add `,parquet` for Parquet).
+Needs `pandas`, `xlsxwriter`, `openpyxl`. If one is missing, install it with the printed
+command (`pip install -r SKILL_DIR/requirements.txt` covers all). LibreOffice is optional:
+without it Steps 6 and 7 are skipped and the report says so.
 
-### Step 1 — Input resolution & source detection
+### Step 1: Find the data
 
-- Resolve `$ARGUMENTS` to a file or folder; `dataset_dir` = its parent (file) or itself
-  (folder).
-- **Prefer precomputed aggregates**: if the folder contains (or is itself, or has a sibling)
-  a `data/processed/`-shaped layout — several aggregate CSVs plus a `kpis.json` — use those
-  directly instead of re-deriving from raw rows. This is exactly the FMCG project's own
-  convention (`data/processed/*.csv` + `kpis.json`).
-- Otherwise treat the input as row-level tabular data (csv/tsv/xlsx/json/jsonl/parquet) and
-  plan to derive aggregates yourself in Step 5.
-- If the row-level data looks like the *raw*, uncleaned version (e.g. a candidate KPI
-  column has notable missingness, negative values in a measure-like column, or an obvious
-  `raw/` path segment) — say so and suggest running `/clean-data` first. Proceed anyway if
-  the user wants to continue regardless; don't hard-block.
+- `dataset_dir` = the file's folder, or the folder itself.
+- If there is a `kpis.json` with aggregate CSVs (a processed-data layout), the profiler
+  switches to precomputed mode and looks for the row-level table next to them: the filter
+  engine needs row-level rows. Use the `kpis.json` numbers to cross-check the KPI cards.
+- If the rows look raw (missing values in a measure, negative quantities, a `raw/` folder),
+  say so and suggest cleaning first (e.g. with the clean-data skill). Continue if the user
+  wants to.
 
-### Step 2 — Profile
+### Step 2: Profile
 
-Run:
-`python "${CLAUDE_SKILL_DIR}/scripts/profile_for_dashboard.py" <input> --out <output_root>`
+`python SKILL_DIR/scripts/profile_for_dashboard.py <input> --out <output_dir>`
 
-Writes `profile.json`: column roles (date/categorical/measure), cardinality per
-categorical column, detected wide/pivoted tables (year-as-columns), whether a `kpis.json`
-sibling exists, and ranked **filter-dimension candidates**. Read the JSON, not stdout.
+Read `profile.json`, not stdout: column roles (date / categorical / measure / identifier),
+cardinality, and ranked filter candidates.
 
-### Step 3 — KPI, chart & filter selection (the plan)
+### Step 3: Draft the plan
 
-Read `references/chart-selection-rules.md` and `references/interactive-filter.md`. Build
-an explicit plan:
+`python SKILL_DIR/scripts/suggest_spec.py <output_dir>/profile.json --out <output_dir>/dashboard_spec.json [--lang id] [--title "..."]`
 
-1. **KPI cards** (4–6 max): numeric measures → sum or avg by name heuristic
-   (`revenue/amount/units/total/count` → sum; `price/rate/score/avg` → avg).
-2. **Charts** (6 max): date+measure → trend line (stays a static overview across the whole
-   period, for context); categorical+measure → bar/column (top-N + "Other" above the
-   cardinality threshold); two categoricals → stacked/grouped column. Apply the "never
-   automatic" list (no pie/donut, no 3D, no unlabeled dual-axis, no misleading truncated
-   axis).
-3. **Filter dimension** (exactly one): prefer a multi-year/multi-period date span; else the
-   top-ranked categorical candidate from the profiler (2–12 distinct values, business-
-   relevant name); else none — say so plainly rather than forcing a bad filter.
-4. Mark which KPI cards / charts are **filter-reactive** (read from the dropdown-driven
-   Filtered table) vs. **static** (the overview trend chart, by default).
+This writes a rule-based draft (see `references/chart-selection-rules.md`). Then improve
+it with judgment, editing the JSON per `references/spec-format.md`:
 
-### Step 4 — PREVIEW (stop here, always)
+- KPI cards (≤ 6): the numbers this user cares about, with clear labels and formats
+  (currency, %, millions). Drop cards that mean nothing (an average of an ID, a sum of a
+  rate).
+- Charts (≤ 6): the clearest business reading first. Rename titles in the user's language.
+- Filter (exactly one, or none): the dimension the user will most want to slice by. A
+  period (`"by": "year"`) when several years exist and time is the question; otherwise the
+  top categorical candidate (2–12 values). If no candidate fits, no filter, and say so.
+- Anything left out (measures, charts over the cap) is named in the preview, not dropped
+  silently. `suggest_spec.py` lists unshown measures under `_not_surfaced`.
 
-Post the plan in chat, concretely, e.g.:
+### Step 4: PREVIEW (stop here, always)
+
+Post the plan in chat, concretely, and wait:
 
 ```
-KPI cards: Total Revenue (sum), Total Units (sum), Avg Price (avg), Promo Share (sum)
-Charts: Monthly Revenue by Year (line, static overview) | Revenue by Category (bar, filter-reactive)
-        | Revenue by Channel (stacked column, filter-reactive) | Top 10 SKUs (bar, filter-reactive)
-Filter: Region (Retail / Discount / E-commerce / All) — reacts: all KPI cards, all charts except Monthly trend
-Output: local xlsx (+ Google Sheets, since --sheets was requested)
+KPI cards: Total Revenue (sum) | Orders (count) | Avg Order Value (avg) | Largest Order (max)
+Charts: Monthly revenue by year (line, static overview) | Revenue by category (bar, follows filter)
+        | Revenue by channel and year (stacked column, follows filter) | Top 10 products (bar, follows filter)
+Filter: Region (All / East / North / South / West): drives all cards and every chart except the trend
+Not shown: unit_price (available)
+Output: <output_dir>/sales_dashboard.xlsx (+ Google Sheets, since --sheets was requested)
 ```
 
-Wait for the user's go / edits. **Do not write any file before confirmation.** If they
-request changes, update the plan and show it again before proceeding.
+Write no workbook before the user confirms. If they ask for changes, update the spec and
+show the plan again.
 
-### Step 5 — Generate `build_dashboard_<slug>.py`
+### Step 5: Build
 
-Write it yourself (per-dataset layout judgment doesn't belong in a bundled script),
-following:
-- `references/xlsx-style.md` for visual style — palette, chart helpers, KPI card layout,
-  sheet order, sanity-check pattern. This is distilled from the user's own
-  `03_build_dashboard.py` and must be followed closely for visual consistency across every
-  dashboard this skill produces.
-- `references/interactive-filter.md` for the filter engine — dropdown cell, Filtered
-  formula table, cached formula values, binding charts/KPIs to that table instead of
-  literals.
+`python SKILL_DIR/scripts/build_dashboard.py <output_dir>/dashboard_spec.json`
 
-The script must be standalone re-runnable (`python build_dashboard_<slug>.py` reproduces
-the workbook from the same source data).
+Exit 2 = spec problem: the message names the field; fix the spec and rerun. Exit 3 =
+sanity check failed (numbers don't reconcile): investigate the data, don't paper over it.
+Up to 3 attempts, then report honestly.
 
-### Step 6 — Execute
+The engine builds: Dashboard (title, dropdown, KPI cards, charts), Insights, hidden Calc
+(the formula tables), Data (rows + hidden helper columns), About. Look at the printed
+`notes` (e.g. a large "Other" share) and mention the ones that matter.
 
-Run the generated script → `<dataset_dir>\dashboard\<name>_dashboard.xlsx`. On failure,
-diagnose, fix, retry (max 3 attempts), then report honestly if still failing.
+**Fallback, only for what the engine can't express** (a chart type it doesn't have, a
+dashboard from aggregates only with no row-level data): write a standalone
+`build_dashboard_<slug>.py` yourself, following `references/xlsx-style.md` and
+`references/interactive-filter.md`, with the same sanity check. Say in the report that
+this part was custom and is not covered by the engine's tests.
 
-### Step 7 — Publish to Google Sheets (only if `--sheets` or the user asked for Sheets)
+### Step 6: Look at it
 
-Read the xlsx file, base64-encode its bytes, call:
+`python SKILL_DIR/scripts/render_preview.py <output_dir>/<name>_dashboard.xlsx`
 
-```
-mcp__claude_ai_Google_Drive__create_file
-  title: "<Name> Dashboard"
-  contentMimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-  base64Content: <bytes>
-```
+Open the PNG(s) and check: titles readable, no overlapping charts, bars sorted, labels not
+crowded, KPI formats right. Fix the spec and rebuild if something looks off. Skip if
+LibreOffice is not installed, and say so.
 
-Leave `disableConversionToGoogleType` unset (default `false`) so Drive converts it to a
-native Sheet. From the result's file id, the Sheet's URL is
-`https://docs.google.com/spreadsheets/d/<fileId>/edit`. Note in the report (per
-`references/google-sheets-publish.md`) that the dropdown+formula filter is expected to
-survive the conversion, but some advanced chart styling may not.
+### Step 7: Verify the filter
 
-### Step 8 — Report
+`python SKILL_DIR/scripts/verify_dashboard.py <output_dir>/dashboard_spec.json`
 
-Write `dashboard_report.md` per `references/report-template.md`: the confirmed KPI/chart/
-filter plan, data source used (precomputed vs. derived), the sanity-check result,
-reproduction command, and the Google Sheets link if published.
+Recalculates the workbook in LibreOffice for (All) and each filter value and compares
+every KPI and chart cell with pandas. Exit 0 = PASS. Exit 1 = a formula disagrees: fix
+before handing over. Exit 4 = LibreOffice missing: the dashboard is still usable, but
+report "filter not verified in a spreadsheet engine on this machine" (the cached numbers
+are still checked by Step 5).
 
-### Step 9 — Chat summary
+### Step 8: Publish to Google Sheets (only with `--sheets` or when asked)
 
-5–8 lines: what was built, the filter dimension, absolute paths, and the Sheets link if
-any.
+Per `references/google-sheets-publish.md`: upload the xlsx through the Google Drive
+connector's create-file tool with the xlsx MIME type, letting Drive convert it to a native
+Sheet. If the upload fails, the local file is still the deliverable; report the failure.
 
-## Failure & edge handling
+### Step 9: Report and summary
 
-- No usable numeric column → say so clearly, stop before Step 3, no crash.
-- No viable filter-dimension candidate → dashboard still gets built (KPIs + charts), just
-  without a filter; state this plainly in the preview and the report.
-- If `--sheets` upload fails (auth/network) → the local xlsx is still valid output; report
-  the failure honestly rather than silently dropping the Sheets step.
+Write `dashboard_report.md` per `references/report-template.md`. Then reply in 5–8 lines:
+what was built, the filter, verification result, paths, Sheets link if any, and how to
+rebuild (`python .../build_dashboard.py dashboard_spec.json`).
+
+## Failure and edge handling
+
+- No numeric measure: say so and stop before the plan; counts alone rarely make a dashboard
+  worth building, but offer one if the user wants it.
+- No usable filter: build without one (`"filter": null`) and say so in the plan and report.
+- A filter dimension with > 30 values: the build refuses; pick another or bucket it.
+- Very large data (> 200k rows): SUMIFS over the whole range still works but recalculates
+  slowly in Excel and Sheets; suggest aggregating to a coarser grain first.

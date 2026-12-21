@@ -1,8 +1,8 @@
 # Excel style guide
 
-Distilled directly from the user's own
-`Project DA/fmcg-sales-dashboard/scripts/03_build_dashboard.py`. Every generated
-`build_dashboard_<slug>.py` should look and feel like it came from the same hand.
+`scripts/build_dashboard.py` already implements this style, so a spec-built dashboard
+follows it automatically. Read this file only when writing a custom fallback script
+(SKILL.md, Step 5), so that custom parts look like they came from the same hand.
 
 ## Palette (reuse verbatim unless the data demands a different accent)
 
@@ -88,7 +88,7 @@ def kval_fmt(num_format, color=INK):
 ## Sanity check (mandatory in every generated script)
 
 Before writing the workbook, assert that the aggregate/chart-source sums reconcile with the
-headline KPI totals (`assert drift < 0.001`, exactly as in `03_build_dashboard.py`), and
+headline KPI totals (`assert drift < 0.001`, as the engine does), and
 extend this to the filter engine's `"(All)"`-default cached values per
 `interactive-filter.md`. Print the check result; let the script fail loudly if it doesn't
 hold rather than shipping a dashboard with inconsistent numbers.

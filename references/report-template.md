@@ -46,17 +46,25 @@ dropdown-friendly cardinality>."
 <pass/fail + drift value, e.g. "PASS — chart-source sums match headline KPIs within 0.001,
 including the filter engine's (All)-default cached values.">
 
-## 6. Google Sheets
+## 6. Filter verification
+
+<"PASS: LibreOffice recalculated the workbook for (All) and N filter values; all M cells
+matched pandas." / "FAIL: ..." with the mismatching cells / "Not run: LibreOffice is not
+installed here; cached values were checked by the build's sanity check only.">
+
+## 7. Google Sheets
 
 <Link, or "Not requested for this run.">  Conversion note (only if published): "data,
 formulas, and the filter dropdown are expected to survive; verify the Calc sheet is still
 hidden and check chart styling after opening."
 
-## 7. Reproduce
+## 8. Reproduce
 
-    <interpreter> <absolute path to build_dashboard_<slug>.py>
+    <interpreter> <SKILL_DIR>/scripts/build_dashboard.py <absolute path to dashboard_spec.json>
 
-Requires: pandas, xlsxwriter(, openpyxl if reading .xlsx, pyarrow if reading .parquet).
+(or `<interpreter> build_dashboard_<slug>.py` if a custom fallback script was used)
+
+Requires: pandas, xlsxwriter, openpyxl (pyarrow if reading .parquet).
 ```
 
 Notes:

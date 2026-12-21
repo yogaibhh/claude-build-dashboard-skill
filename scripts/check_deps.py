@@ -43,8 +43,11 @@ def main() -> None:
         except importlib.metadata.PackageNotFoundError:
             missing.append(pkg)
 
+    import shutil
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
     result = {
         "python": f"{sys.version.split()[0]} ({sys.executable})",
+        "libreoffice": soffice or None,  # optional: preview render + filter verification
         "available": available,
         "missing": missing,
         "install_cmds": {pkg: f'"{sys.executable}" -m pip install {pkg}' for pkg in missing},

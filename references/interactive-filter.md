@@ -1,10 +1,14 @@
 # Interactive filter mechanism — dropdown + formulas
 
+`scripts/build_dashboard.py` implements everything below (plus exact-match criteria
+escaping and a dropdown list stored on `Calc`). Read this file to understand the engine, or
+when writing a custom fallback script.
+
 This is what makes the dashboard genuinely interactive rather than a static picture: one
 data-validation dropdown cell drives real spreadsheet formulas, which the KPI cards and
 selected charts read from. No macros, no COM automation, no Slicers — this works in plain
 Excel and survives conversion to Google Sheets, which is exactly why it was chosen over
-native PivotTable Slicers (see the plan's Context section for that trade-off).
+native PivotTable Slicers (see the README for that trade-off).
 
 ## Choosing the filter dimension
 
@@ -28,6 +32,14 @@ you want visual echo of the filter selection.
   Region") and styled as a control (light fill + border), not a bare cell.
 - A `Calc` worksheet (hidden via `worksheet.hide()`) holds every formula table the filter
   drives — nothing on `Calc` is meant to be read directly by a viewer.
+
+## Exact-match criteria
+
+A bare `SUMIFS(..., range, "A*B")` treats `*` and `?` as wildcards and a leading `>`, `<`
+or `=` as a comparison. The engine therefore writes every criterion as `"=" & value` with
+`~`, `*` and `?` escaped (`~~`, `~*`, `~?`), both for category keys (literal strings on
+`Calc`) and for the dropdown selection (a formula in `Calc!B1`). Do the same in a custom
+script.
 
 ## Data validation dropdown
 
@@ -100,5 +112,5 @@ ch.add_series({
 
 Before writing the workbook, compute the `"(All)"`-default cached values in pandas and
 assert they match the corresponding static aggregate (e.g. the Calc category sums must sum
-to the same total as the headline revenue KPI) — this is the same sanity-check spirit as
-`03_build_dashboard.py`'s `assert drift < 0.001`, extended to cover the filter engine.
+to the same total as the headline revenue KPI) — the same `assert drift < 0.001` sanity check the engine runs, extended to cover the
+filter engine.
