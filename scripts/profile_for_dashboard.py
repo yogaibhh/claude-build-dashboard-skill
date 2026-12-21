@@ -77,13 +77,14 @@ def classify_column(name: str, s: pd.Series, n_rows: int) -> dict:
     base = {"name": str(name), "dtype": str(s.dtype), "n_unique": n_unique,
             "missing_pct": missing_pct}
 
-    if IDENTIFIER_NAME_RE.search(str(name)) or (n_rows and n_unique / n_rows > MAX_UNIQUE_RATIO
-                                                 and not pd.api.types.is_numeric_dtype(s)):
+    if IDENTIFIER_NAME_RE.search(str(name)):
         base["role"] = "identifier"
         return base
 
     is_numeric = pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
 
+    # dates are checked before the "mostly unique -> identifier" rule: a daily date column
+    # in a small table is mostly unique too, and it is the most useful column there is
     if not is_numeric:
         parsed = pd.to_datetime(s, errors="coerce", format="mixed")
         parse_rate = float(parsed.notna().mean()) if n_rows else 0.0
@@ -97,6 +98,10 @@ def classify_column(name: str, s: pd.Series, n_rows: int) -> dict:
                 base["n_years"] = int(valid.dt.year.nunique())
                 base["span_days"] = int((valid.max() - valid.min()).days)
             return base
+
+    if not is_numeric and n_rows and n_unique / n_rows > MAX_UNIQUE_RATIO:
+        base["role"] = "identifier"
+        return base
 
     if is_numeric:
         # numeric date-component columns (month=1..12, year=2022..) are grouping

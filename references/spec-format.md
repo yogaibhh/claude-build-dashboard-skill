@@ -1,0 +1,91 @@
+# Dashboard spec format (`dashboard_spec.json`)
+
+The spec is the confirmed plan written as JSON. `scripts/build_dashboard.py` turns it into
+the workbook; nothing about layout, formulas or styling goes in the spec. Paths are
+relative to the spec file's own folder. A complete, working example is
+`examples/sample_spec.json`.
+
+```json
+{
+  "title": "Sales Dashboard",
+  "subtitle": "Orders 2023-2025",
+  "source": "../sales.csv",
+  "sheet": null,
+  "output": "sales_dashboard.xlsx",
+  "lang": "en",
+  "author": "",
+  "about": "Where the data comes from, caveats.",
+  "date_column": "order_date",
+  "filter": {"column": "region", "label": "Region"},
+  "kpis": [ ... up to 6 ... ],
+  "charts": [ ... up to 6 ... ],
+  "data_columns": null,
+  "insights_extra": []
+}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `title` | yes | Dashboard title (also the workbook title). |
+| `subtitle` | no | One muted line under the title. |
+| `source` | yes | Row-level data: csv, tsv, xlsx, parquet, json, jsonl. |
+| `sheet` | no | Sheet name or index when `source` is an xlsx. |
+| `output` | yes | Where to write the `.xlsx`. A `.manifest.json` is written next to it. |
+| `lang` | no | `en` (default) or `id`: language of the workbook's own labels (hint text, sheet names Insights/Temuan and About/Tentang, month names, "Other"/"Lainnya"). Your titles and labels are used as written. |
+| `date_column` | when any chart or the filter uses dates | Parsed with `pandas.to_datetime(format="mixed")`. Unparseable rows still count in totals but sit in no date bucket (noted on the About sheet). |
+| `filter` | no | `null` for no filter. `{"column": "region"}` for a categorical dropdown, or `{"column": "<date_column>", "by": "year"}` / `"by": "quarter"` for a period dropdown. Optional `label`. At most 30 distinct values. |
+| `data_columns` | no | Columns to show on the Data sheet (default: all). Columns the dashboard needs are always kept. |
+| `insights_extra` | no | Extra sentences for the Insights sheet, written by you from the data. |
+
+## KPI cards
+
+```json
+{"label": "Total Revenue", "column": "revenue", "agg": "sum", "format": "#,##0", "reactive": true, "note": "IDR"}
+```
+
+- `agg`: `sum`, `avg`, `count` (rows; no `column` needed), `min`, `max`.
+- `format`: Excel number format. Default `#,##0` (`#,##0.00` for `avg`). Examples:
+  `"Rp #,##0"`, `"0.0%"` (for a 0–1 ratio), `"#,##0,,\" jt\""` (millions).
+- `reactive` (default `true` when there is a filter): follows the dropdown.
+- `note`: small line under the value (default: "follows the filter" / "all data").
+
+## Charts
+
+```json
+{"type": "bar", "title": "Revenue by category", "x": "category", "y": "revenue", "agg": "sum", "top_n": 10}
+```
+
+| Field | Meaning |
+|---|---|
+| `type` | `line`, `bar` (horizontal), `column`, `stacked_column`, `grouped_column`. No pie, donut or 3D, on purpose (see chart-selection-rules.md). |
+| `title` | Chart title. Charts that follow the filter get a ● in front automatically. |
+| `x` | Category column. For `line` it is the date column. `@year`, `@quarter`, `@month` use periods derived from `date_column`. |
+| `y`, `agg` | Measure and aggregation, same as KPI cards (`count` needs no `y`). |
+| `series` | Second dimension for `stacked_column` / `grouped_column` (≤ 8 values), e.g. `"channel"` or `"@year"`. |
+| `bucket` | `line` only: `day`, `month` (default), `quarter`, `year`. |
+| `split_by_year` | `line` only, default `true`: with ≥ 2 years and a month/quarter bucket, draws one line per year (light→dark, oldest→newest) over Jan–Dec. |
+| `top_n` | Categorical `x` only, default 10. The rest becomes one "Other" bar for `sum`/`count` (an `avg` has no meaningful "Other", so it is left out). A note is added if "Other" is over 20% of the total. |
+| `other` | Default `true`. `false` shows only the top N, with no "Other" bar. |
+| `reactive` | Default `true`, except `line` (a whole-period overview, default `false`). A chart split by the filter's own dimension is always static: filtering it would leave one bar. |
+| `format` | Number format for labels and axis. |
+| `series_name` | Legend name for a single-series chart (default: the title). |
+
+Category order is fixed at build time (largest first by the all-data value); when the
+filter changes, the values update but the bars do not re-sort. Periods are always in
+chronological order.
+
+## What the engine guarantees
+
+- Every formula cell has a cached value computed in pandas, so the file shows correct
+  numbers on first open, before anything recalculates.
+- Criteria are written as exact matches (`"=" & value`, with `*`, `?`, `~` escaped), so
+  values like `A*B`, `Q?`, `>5` or `=x` don't turn into wildcards or comparisons.
+- The build fails (exit code 3) if any chart table or KPI total doesn't reconcile with the
+  data within 0.1%.
+- `verify_dashboard.py` can then prove the formulas give the same numbers for every
+  filter value, in a real spreadsheet engine.
+
+## Exit codes
+
+`build_dashboard.py`: 0 built, 2 spec problem (message says what to fix), 3 sanity check
+failed. `verify_dashboard.py`: 0 pass, 1 mismatch, 4 LibreOffice not available (not a pass).

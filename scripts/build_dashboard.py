@@ -1,0 +1,610 @@
+"""Build an interactive Excel dashboard from a dashboard spec (JSON).
+
+Usage:
+    python build_dashboard.py <spec.json> [--out <file.xlsx>]
+
+The spec says WHAT to show (KPI cards, charts, one filter); this script owns HOW: the
+workbook layout, the dropdown + SUMIFS filter engine, cached formula values, styling, and
+a sanity check that fails loudly if the numbers don't reconcile. See
+references/spec-format.md for every field, and examples/ for a complete spec.
+
+Writes the workbook plus `<name>.manifest.json` next to it: the cell address and meaning
+of every formula cell, which `verify_dashboard.py` uses to recalculate the workbook in a
+real spreadsheet engine and compare against pandas.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+import xlsxwriter
+from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dashboard_core import (  # noqa: E402
+    ALL, MAX_SERIES, SpecError, col_of, expected_value, filter_column, filter_values,
+    load_spec, prepare, py, read_any, resolve)
+
+# ---------------------------------------------------------------- style
+BLUE, AQUA, YELLOW = "#2A78D6", "#1BAF7A", "#EDA100"
+PALETTE = [BLUE, AQUA, YELLOW, "#7A5CC7", "#E0663A", "#3E8E9E", "#C2417F", "#8A8F3C"]
+RAMP_LIGHT, RAMP_DARK = "#86B6EF", "#0D366B"
+INK, INK_2, MUTED = "#0B0B0B", "#52514E", "#898781"
+GRID, AXIS, CARD_FILL, CONTROL_FILL = "#E1E0D9", "#C3C2B7", "#F7F6F3", "#FFF6DD"
+
+TEXT = {
+    "en": {"filter": "Filter", "all_data": "all data", "follows": "follows the filter",
+           "hint": "Pick a value in the yellow cell. Cards and charts marked ● follow it.",
+           "insights": "Insights", "about": "About", "other": "Other",
+           "computed_on_all": "Computed on all data (the filter does not change this sheet).",
+           "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
+                      "Nov", "Dec"]},
+    "id": {"filter": "Filter", "all_data": "semua data", "follows": "ikut filter",
+           "hint": "Pilih nilai di sel kuning. Kartu dan grafik bertanda ● ikut berubah.",
+           "insights": "Temuan", "about": "Tentang", "other": "Lainnya",
+           "computed_on_all": "Dihitung dari semua data (filter tidak mengubah sheet ini).",
+           "months": ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt",
+                      "Nov", "Des"]},
+}
+
+DASH, CALC, DATA = "Dashboard", "Calc", "Data"
+SEL = f"{DASH}!$C$4"
+CRIT = f"{CALC}!$B$1"
+
+
+def ramp(n: int) -> list[str]:
+    """Ordinal light->dark colors (oldest -> newest)."""
+    if n <= 1:
+        return [BLUE]
+    a = [int(RAMP_LIGHT[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(RAMP_DARK[i:i + 2], 16) for i in (1, 3, 5)]
+    return ["#" + "".join(f"{round(a[c] + (b[c] - a[c]) * k / (n - 1)):02X}" for c in range(3))
+            for k in range(n)]
+
+
+def criterion(value) -> str:
+    """A SUMIFS criterion that matches `value` exactly (no wildcard surprises)."""
+    s = str(value)
+    s = s.replace("~", "~~").replace("*", "~*").replace("?", "~?")
+    return "=" + s
+
+
+# ---------------------------------------------------------------- builder
+
+class Builder:
+    def __init__(self, spec: dict, df: pd.DataFrame, notes: list[str], out: Path):
+        self.spec, self.df, self.notes, self.out = spec, df, notes, out
+        self.lang = TEXT.get(spec.get("lang", "en"), TEXT["en"])
+        self.n = len(df)
+        self.fcol = filter_column(spec)
+        self.fvals = filter_values(df, spec)
+        self.manifest = {"spec_title": spec["title"], "filter": None, "kpis": [], "tables": [],
+                         "notes": notes}
+        self.checks: list[dict] = []
+        self.wb = xlsxwriter.Workbook(str(out), {"use_future_functions": True,
+                                                 "nan_inf_to_errors": True})
+        self.fmt = {}
+
+    # ------------------------------------------------------------ helpers
+    def f(self, **props):
+        key = tuple(sorted(props.items()))
+        if key not in self.fmt:
+            self.fmt[key] = self.wb.add_format(props)
+        return self.fmt[key]
+
+    def rng(self, col: str) -> str:
+        letter = self.letters[col]
+        return f"{DATA}!${letter}$2:${letter}${self.n + 1}"
+
+    def agg_expr(self, agg: str, y: str | None, conds: list[tuple[str, str]]) -> str:
+        yr = self.rng("_one" if agg == "count" else y)
+        args = "".join(f", {self.rng(c)}, {crit}" for c, crit in conds)
+        if agg in ("sum", "count"):
+            return f"SUMIFS({yr}{args})" if conds else f"SUM({yr})"
+        if agg == "avg":
+            return f'IFERROR(AVERAGEIFS({yr}{args}),"")' if conds else f"AVERAGE({yr})"
+        fn = {"min": "MIN", "max": "MAX"}[agg]
+        return f"{fn}IFS({yr}{args})" if conds else f"{fn}({yr})"
+
+    def formula(self, agg, y, conds, reactive: bool) -> str:
+        base = self.agg_expr(agg, y, conds)
+        if not reactive or not self.fcol:
+            return "=" + base
+        filt = self.agg_expr(agg, y, conds + [(self.fcol, CRIT)])
+        return f'=IF({SEL}="{ALL}",{base},{filt})'
+
+    # ------------------------------------------------------------ sheets
+    def build(self) -> dict:
+        wb = self.wb
+        wb.set_properties({
+            "title": self.spec["title"],
+            "author": self.spec.get("author", ""),
+            "comments": f"Built by build-dashboard from {Path(self.spec['source']).name}",
+        })
+        self.dash = wb.add_worksheet(DASH)
+        self.ins = wb.add_worksheet(self.lang["insights"])
+        self.calc = wb.add_worksheet(CALC)
+        self.data = wb.add_worksheet(DATA)
+        self.about = wb.add_worksheet(self.lang["about"])
+        self.write_data()
+        self.write_filter()
+        self.write_kpis()
+        self.write_charts()
+        self.write_insights()
+        self.write_about()
+        self.calc.hide()
+        self.dash.activate()
+        self.sanity_check()
+        wb.close()
+        self.manifest["checks"] = self.checks
+        return self.manifest
+
+    def write_data(self):
+        df = self.df
+        user_cols = [c for c in df.columns if not c.startswith("_")]
+        keep = self.spec.get("data_columns") or user_cols
+        helper = [c for c in ("_one", "_year", "_qnum", "_mnum", "_ym", "_ymd", "_yq_label",
+                              "_ym_label") if c in df.columns]
+        cols = list(dict.fromkeys(list(keep) + [c for c in user_cols if c in self.needed()]))
+        cols += helper
+        self.letters = {c: xl_col_to_name(i) for i, c in enumerate(cols)}
+        ws = self.data
+        head = self.f(bold=True, font_color="#FFFFFF", bg_color=INK_2)
+        date_fmt = self.f(num_format="yyyy-mm-dd")
+        for i, c in enumerate(cols):
+            ws.write_string(0, i, c, head)
+            s = df[c]
+            if pd.api.types.is_datetime64_any_dtype(s):
+                vals = [v.to_pydatetime() if pd.notna(v) else None for v in s]
+                fmt = date_fmt
+            else:
+                vals = [py(v) if not (isinstance(v, float) and pd.isna(v)) else None
+                        for v in s.astype(object).where(s.notna(), None)]
+                fmt = None
+            for r, v in enumerate(vals, start=1):
+                if v is None:
+                    continue
+                if isinstance(v, str):
+                    ws.write_string(r, i, v)
+                elif isinstance(v, datetime):
+                    ws.write_datetime(r, i, v, fmt)
+                else:
+                    ws.write_number(r, i, v)
+            width = 12 if c.startswith("_") else min(max(len(c) + 2, 10), 28)
+            ws.set_column(i, i, width, None, {"hidden": c.startswith("_")})
+        ws.freeze_panes(1, 0)
+        ws.autofilter(0, 0, self.n, len(cols) - 1)
+
+    def needed(self) -> set[str]:
+        cols = set()
+        for k in self.spec.get("kpis", []):
+            cols.add(k.get("column"))
+        for c in self.spec.get("charts", []):
+            cols.update({c.get("x"), c.get("y"), c.get("series")})
+        if self.spec.get("filter"):
+            cols.add(self.spec["filter"]["column"])
+        cols.add(self.spec.get("date_column"))
+        return {c for c in cols if c and not str(c).startswith("@")}
+
+    def write_filter(self):
+        ws, calc = self.dash, self.calc
+        ws.hide_gridlines(2)
+        ws.set_zoom(90)
+        ws.set_landscape()
+        ws.set_paper(9)  # A4
+        ws.fit_to_pages(1, 0)
+        ws.set_margins(left=0.4, right=0.4, top=0.4, bottom=0.4)
+        ws.set_column("A:A", 2)
+        ws.set_column("B:P", 10.5)
+        ws.set_row(0, 30)
+        ws.write("B1", self.spec["title"], self.f(font_size=18, bold=True, font_color=INK))
+        if self.spec.get("subtitle"):
+            ws.write("B2", self.spec["subtitle"], self.f(font_size=10, font_color=MUTED))
+        calc.write_string(0, 0, "filter criterion", self.f(italic=True, font_color=MUTED))
+        calc.set_column("A:A", 24)
+        calc.set_column("B:B", 16)
+        if not self.fcol:
+            calc.write_string(0, 1, "(no filter)")
+            return
+        f = self.spec["filter"]
+        label = f.get("label") or f["column"].replace("_", " ").title()
+        ws.write("B4", f"{self.lang['filter']}: {label}",
+                 self.f(bold=True, font_color=INK_2, align="right"))
+        # list of dropdown options lives on Calc (a literal list is capped at 255 chars)
+        calc.write_string(1, 0, "filter options", self.f(italic=True, font_color=MUTED))
+        opts = [ALL] + self.fvals
+        for i, v in enumerate(opts):
+            if isinstance(v, str):
+                calc.write_string(1, 3 + i, v)
+            else:
+                calc.write_number(1, 3 + i, v)
+        last = xl_col_to_name(3 + len(opts) - 1)
+        ws.merge_range("C4:D4", ALL, self.f(bold=True, bg_color=CONTROL_FILL, border=1,
+                                            border_color=YELLOW, align="center"))
+        ws.data_validation("C4", {"validate": "list", "source": f"={CALC}!$D$2:${last}$2",
+                                  "error_message": "Pick a value from the list."})
+        ws.write("E4", self.lang["hint"], self.f(italic=True, font_size=9, font_color=MUTED))
+        calc.write_formula(0, 1, f'="="&SUBSTITUTE(SUBSTITUTE(SUBSTITUTE({SEL},"~","~~"),'
+                                 f'"*","~*"),"?","~?")', None, criterion(ALL))
+        self.manifest["filter"] = {"cell": "Dashboard!C4", "column": self.fcol,
+                                   "label": label, "values": self.fvals}
+
+    def write_kpis(self):
+        ws = self.dash
+        lab = self.f(bold=True, font_size=9, font_color=INK_2, bg_color=CARD_FILL,
+                     align="center", valign="vcenter")
+        sub = self.f(font_size=8, font_color=MUTED, bg_color=CARD_FILL, align="center")
+        for i, k in enumerate(self.spec.get("kpis", [])):
+            row = 5 + (i // 3) * 5
+            col = 1 + (i % 3) * 5
+            reactive = k.get("reactive", True) and bool(self.fcol)
+            agg, y = k["agg"], k.get("column")
+            num_fmt = k.get("format") or ("#,##0.00" if agg == "avg" else "#,##0")
+            val = self.f(font_size=20, bold=True, font_color=INK, bg_color=CARD_FILL,
+                         align="center", valign="vcenter", num_format=num_fmt)
+            title = ("● " if reactive else "") + k["label"]
+            ws.merge_range(row, col, row, col + 3, title, lab)
+            cached = expected_value(self.df, agg, y)
+            ws.merge_range(row + 1, col, row + 2, col + 3, "", val)
+            ws.write_formula(row + 1, col, self.formula(agg, y, [], reactive), val,
+                             "" if cached is None else cached)
+            note = k.get("note") or (self.lang["follows"] if reactive else self.lang["all_data"])
+            ws.merge_range(row + 3, col, row + 3, col + 3, note, sub)
+            cell = f"{DASH}!{xl_rowcol_to_cell(row + 1, col)}"
+            self.manifest["kpis"].append({"label": k["label"], "cell": cell, "agg": agg,
+                                          "y": y, "reactive": reactive, "cached": cached})
+        self.kpi_rows = 5 + (((len(self.spec.get("kpis", [])) - 1) // 3) + 1) * 5 \
+            if self.spec.get("kpis") else 5
+
+    # ------------------------------------------------------------ charts
+    def keys_for(self, name: str, chart: dict, is_x: bool):
+        """Return (criteria column, label column, ordered keys, label for key)."""
+        df = self.df
+        if name in ("@year", "_year"):
+            keys = sorted(df["_year"].dropna().unique().tolist())
+            return "_year", [int(k) for k in keys], lambda k: str(k)
+        if name == "@quarter":
+            keys = sorted(df["_yq_label"].dropna().unique().tolist())
+            return "_yq_label", keys, lambda k: k
+        if name == "@month":
+            keys = sorted(df["_ym"].dropna().unique().tolist())
+            return "_ym", [int(k) for k in keys], lambda k: f"{k // 100}-{k % 100:02d}"
+        col = col_of(name)
+        agg, y = chart.get("agg", "sum"), chart.get("y")
+        totals = {k: expected_value(df, agg, y, where={col: k})
+                  for k in df[col].dropna().unique().tolist()}
+        keys = sorted(totals, key=lambda k: (totals[k] is None, -(totals[k] or 0), str(k)))
+        return col, [py(k) for k in keys], lambda k: str(k)
+
+    def write_charts(self):
+        charts = self.spec.get("charts", [])
+        self.calc_row = 3
+        top = self.kpi_rows + 1
+        for i, c in enumerate(charts):
+            row = top + (i // 2) * 18
+            col = 1 + (i % 2) * 8
+            chart = self.chart(c, i)
+            self.dash.insert_chart(row, col, chart, {"x_offset": 4, "y_offset": 4})
+
+    def chart(self, c: dict, idx: int):
+        agg, y = c.get("agg", "sum"), c.get("y")
+        typ = c["type"]
+        dims = {c.get("x"), c.get("series")}
+        f = self.spec.get("filter") or {}
+        fdim = "@year" if f.get("by") == "year" else ("@quarter" if f.get("by") == "quarter"
+                                                    else f.get("column"))
+        reactive = c.get("reactive", typ != "line") and bool(self.fcol)
+        if reactive and fdim in dims:
+            reactive = False
+            self.notes.append(f'chart "{c["title"]}" is split by the filter dimension itself, '
+                              "so it stays static (filtering it would collapse it to one bar)")
+
+        series_specs: list[tuple[str, list, callable]] = []
+        if typ == "line":
+            bucket = c.get("bucket", "month")
+            years = sorted(self.df["_year"].dropna().unique().tolist())
+            if c.get("split_by_year", True) and bucket in ("month", "quarter") and len(years) >= 2:
+                if bucket == "month":
+                    xcol, xkeys = "_mnum", list(range(1, 13))
+                    xlabel = lambda k: self.lang["months"][k - 1]  # noqa: E731
+                else:
+                    xcol, xkeys, xlabel = "_qnum", [1, 2, 3, 4], (lambda k: f"Q{k}")
+                series_specs = [("_year", [int(v) for v in years], str)]
+            else:
+                xcol, xkeys, xlabel = {
+                    "day": ("_ymd", None, lambda k: f"{k // 10000}-{k // 100 % 100:02d}-{k % 100:02d}"),
+                    "month": ("_ym", None, lambda k: f"{k // 100}-{k % 100:02d}"),
+                    "quarter": ("_yq_label", None, lambda k: k),
+                    "year": ("_year", None, str),
+                }[bucket]
+                xkeys = sorted(int(k) if xcol != "_yq_label" else k
+                               for k in self.df[xcol].dropna().unique().tolist())
+        else:
+            xcol, xkeys, xlabel = self.keys_for(c["x"], c, True)
+            if c.get("series"):
+                scol, skeys, slabel = self.keys_for(c["series"], c, False)
+                if len(skeys) > MAX_SERIES:
+                    raise SpecError(f'chart "{c["title"]}": "{c["series"]}" has {len(skeys)} '
+                                    f"values; at most {MAX_SERIES} series fit a legend")
+                if not str(c["series"]).startswith("@"):
+                    skeys = sorted(skeys, key=str)
+                series_specs = [(scol, skeys, slabel)]
+
+        top_n = c.get("top_n", 10)
+        other_keys = []
+        if typ != "line" and not str(c["x"]).startswith("@") and len(xkeys) > top_n:
+            other_keys = xkeys[top_n:]
+            xkeys = xkeys[:top_n]
+        add_other = bool(other_keys) and agg in ("sum", "count") and c.get("other", True)
+
+        # ---- table on Calc
+        calc = self.calc
+        r0 = self.calc_row
+        calc.write_string(r0, 0, f"[{idx + 1}] {c['title']}", self.f(bold=True))
+        calc.write_string(r0, 2, "reactive" if reactive else "static",
+                          self.f(italic=True, font_color=MUTED))
+        hdr = r0 + 2
+        calc.write_string(hdr, 0, "label", self.f(bold=True))
+        calc.write_string(hdr, 1, "criterion", self.f(bold=True))
+        if series_specs:
+            scol, skeys, slabel = series_specs[0]
+            cols = [(slabel(k), {scol: k}, criterion(k)) for k in skeys]
+            for j, (name, _, crit) in enumerate(cols):
+                calc.write_string(r0 + 1, 2 + j, crit)
+        else:
+            cols = [(c.get("series_name") or c["title"], {}, None)]
+        for j, (name, _, _) in enumerate(cols):
+            calc.write_string(hdr, 2 + j, name, self.f(bold=True))
+
+        num_fmt = c.get("format") or ("#,##0.00" if agg == "avg" else "#,##0")
+        vfmt = self.f(num_format=num_fmt)
+        rows = []
+        all_rows = [(xlabel(k), {xcol: k}, criterion(k)) for k in xkeys]
+        for i, (label, where, crit) in enumerate(all_rows):
+            r = hdr + 1 + i
+            calc.write_string(r, 0, label)
+            calc.write_string(r, 1, crit)
+            for j, (_, swhere, scrit) in enumerate(cols):
+                conds = [(xcol, f"{CALC}!$B${r + 1}")]
+                if scrit is not None:
+                    conds.append((series_specs[0][0], f"{CALC}!${xl_col_to_name(2 + j)}${r0 + 2}"))
+                cached = expected_value(self.df, agg, y, where={**where, **swhere})
+                calc.write_formula(r, 2 + j, self.formula(agg, y, conds, reactive), vfmt,
+                                   "" if cached is None else cached)
+                rows.append({"cell": f"{CALC}!{xl_rowcol_to_cell(r, 2 + j)}", "label": label,
+                             "series": cols[j][0], "where": {**where, **swhere},
+                             "cached": cached})
+        n_rows = len(all_rows)
+        if add_other:
+            r = hdr + 1 + n_rows
+            calc.write_string(r, 0, self.lang["other"])
+            for j, (_, swhere, scrit) in enumerate(cols):
+                conds = []
+                if scrit is not None:
+                    conds.append((series_specs[0][0], f"{CALC}!${xl_col_to_name(2 + j)}${r0 + 2}"))
+                total = self.formula(agg, y, conds, reactive)[1:]
+                first = xl_rowcol_to_cell(hdr + 1, 2 + j)
+                last = xl_rowcol_to_cell(hdr + n_rows, 2 + j)
+                cached = expected_value(self.df, agg, y, where=swhere,
+                                        exclude={xcol: xkeys})
+                calc.write_formula(r, 2 + j, f"=({total})-SUM({first}:{last})", vfmt, cached)
+                rows.append({"cell": f"{CALC}!{xl_rowcol_to_cell(r, 2 + j)}",
+                             "label": self.lang["other"], "series": cols[j][0],
+                             "where": swhere, "exclude": {xcol: [py(k) for k in xkeys]},
+                             "cached": cached})
+            n_rows += 1
+            share = (cached or 0) / (expected_value(self.df, agg, y) or 1)
+            if share > 0.2 and len(cols) == 1:
+                self.notes.append(f'chart "{c["title"]}": "{self.lang["other"]}" is '
+                                  f"{share:.0%} of the total; consider a larger top_n")
+        self.calc_row = hdr + n_rows + 3
+
+        self.manifest["tables"].append({"title": c["title"], "type": typ, "agg": agg, "y": y,
+                                        "reactive": reactive, "rows": rows})
+        uses_dates = typ == "line" or any(str(c.get(k, "")).startswith("@")
+                                          for k in ("x", "series"))
+        if agg in ("sum", "count") and (not other_keys or add_other):
+            total_cached = sum((row["cached"] or 0) for row in rows)
+            expected_total = expected_value(self.df, agg, y)
+            self.checks.append({"what": f'chart "{c["title"]}" table total vs data total',
+                                "got": total_cached, "expected": expected_total,
+                                "skip": uses_dates and "_dt" in self.df.columns
+                                and bool(self.df["_dt"].isna().any())})
+
+        # ---- chart object
+        kind = {"line": "line", "bar": "bar", "column": "column", "stacked_column": "column",
+                "grouped_column": "column"}[typ]
+        opts = {"type": kind}
+        if typ == "stacked_column":
+            opts["subtype"] = "stacked"
+        ch = self.wb.add_chart(opts)
+        cat_ref = [CALC, hdr + 1, 0, hdr + n_rows, 0]
+        multi = len(cols) > 1
+        colors = (ramp(len(cols)) if series_specs and series_specs[0][0] == "_year"
+                  else PALETTE)
+        for j in range(len(cols)):
+            color = colors[j % len(colors)]
+            s = {"name": [CALC, hdr, 2 + j], "categories": cat_ref,
+                 "values": [CALC, hdr + 1, 2 + j, hdr + n_rows, 2 + j]}
+            if kind == "line":
+                s["line"] = {"color": color, "width": 2.25}
+                s["marker"] = {"type": "none"}
+            else:
+                s["fill"] = {"color": color}
+                s["border"] = {"none": True}
+                s["gap"] = 60
+            if not multi and kind != "line":
+                s["data_labels"] = {"value": True, "num_format": num_fmt,
+                                    "font": {"size": 8, "color": INK_2}}
+            ch.add_series(s)
+        mark = "● " if reactive else ""
+        ch.set_title({"name": mark + c["title"],
+                      "name_font": {"size": 11, "bold": True, "color": INK}})
+        ch.set_chartarea({"border": {"none": True}, "fill": {"color": "#FFFFFF"}})
+        ch.set_plotarea({"border": {"none": True}, "fill": {"color": "#FFFFFF"}})
+        ch.set_legend({"position": "bottom", "font": {"size": 9, "color": INK_2}} if multi
+                      else {"none": True})
+        value_axis = {"num_font": {"size": 8, "color": MUTED}, "num_format": num_fmt,
+                      "line": {"none": True}, "min": 0, "major_tick_mark": "none",
+                      "major_gridlines": {"visible": True,
+                                          "line": {"color": GRID, "width": 0.75}}}
+        if not multi and kind != "line":
+            value_axis = {"visible": False, "min": 0, "major_gridlines": {"visible": False}}
+        cat_axis = {"num_font": {"size": 8, "color": MUTED}, "line": {"color": AXIS},
+                    "major_tick_mark": "none"}
+        if kind == "bar":
+            cat_axis["reverse"] = True  # largest at the top
+            ch.set_x_axis(value_axis)
+            ch.set_y_axis(cat_axis)
+        else:
+            ch.set_x_axis(cat_axis)
+            ch.set_y_axis(value_axis)
+        ch.set_size({"width": 610, "height": 340})
+        return ch
+
+    # ------------------------------------------------------------ text sheets
+    def write_insights(self):
+        ws = self.ins
+        ws.hide_gridlines(2)
+        ws.set_column("A:A", 4)
+        ws.set_column("B:B", 110)
+        ws.write("B1", self.lang["insights"], self.f(font_size=16, bold=True))
+        ws.write("B2", self.lang["computed_on_all"], self.f(italic=True, font_color=MUTED))
+        lines = self.insight_lines()
+        for i, line in enumerate(lines):
+            ws.write(3 + i, 0, f"{i + 1}.", self.f(font_color=MUTED, align="right"))
+            ws.write_string(3 + i, 1, line, self.f(text_wrap=True, valign="top"))
+        self.manifest["insights"] = lines
+
+    def insight_lines(self) -> list[str]:
+        out = list(self.spec.get("insights_extra", []))
+        df = self.df
+        id_ = self.spec.get("lang") == "id"
+        for c in self.spec.get("charts", []):
+            agg, y = c.get("agg", "sum"), c.get("y")
+            if c["type"] in ("bar", "column") and agg in ("sum", "count") \
+                    and not str(c["x"]).startswith("@"):
+                col = col_of(c["x"])
+                g = df.groupby(col)[y if agg == "sum" else "_one"].sum().sort_values(
+                    ascending=False)
+                total = g.sum()
+                if total and len(g) >= 2:
+                    share = g.iloc[0] / total
+                    what = y if agg == "sum" else ("baris" if id_ else "rows")
+                    out.append(
+                        (f'{c["x"]} terbesar untuk {what}: {g.index[0]} '
+                         f"({share:.0%} dari total, {len(g)} nilai berbeda).") if id_ else
+                        (f'Largest {c["x"]} by {what}: {g.index[0]} '
+                         f"({share:.0%} of the total across {len(g)} values)."))
+        sum_kpi = next((k for k in self.spec.get("kpis", []) if k["agg"] == "sum"), None)
+        if sum_kpi and "_year" in df.columns:
+            by_year = df.groupby("_year")[sum_kpi["column"]].sum()
+            months = df.groupby("_year")["_mnum"].nunique()
+            if len(by_year) >= 2:
+                y1, y0 = int(by_year.index[-1]), int(by_year.index[-2])
+                if by_year[y0]:
+                    ch = by_year[y1] / by_year[y0] - 1
+                    partial = months.get(y1, 12) < 12
+                    out.append(
+                        (f'{sum_kpi["label"]} {y1} vs {y0}: {ch:+.1%}'
+                         + (" (tahun terakhir belum penuh 12 bulan)." if partial else "."))
+                        if id_ else
+                        (f'{sum_kpi["label"]} {y1} vs {y0}: {ch:+.1%}'
+                         + (" (the latest year has fewer than 12 months of data)."
+                            if partial else ".")))
+        return out
+
+    def write_about(self):
+        ws = self.about
+        ws.hide_gridlines(2)
+        ws.set_column("A:A", 22)
+        ws.set_column("B:B", 100)
+        bold = self.f(bold=True, valign="top")
+        wrap = self.f(text_wrap=True, valign="top")
+        rows = [
+            ("Source", Path(self.spec["source"]).name),
+            ("Rows", f"{self.n:,}"),
+            ("Built", datetime.now().strftime("%Y-%m-%d %H:%M")),
+            ("Filter", (f"{self.manifest['filter']['label']} — dropdown on Dashboard!C4 drives "
+                        "SUMIFS/AVERAGEIFS formulas on the hidden Calc sheet; no macros.")
+             if self.manifest["filter"] else "No filter."),
+            ("Notes", " ".join(self.notes) or "None."),
+        ]
+        if self.spec.get("about"):
+            rows.insert(2, ("About the data", self.spec["about"]))
+        ws.write("A1", self.lang["about"], self.f(font_size=16, bold=True))
+        for i, (k, v) in enumerate(rows):
+            ws.write_string(2 + i, 0, k, bold)
+            ws.write_string(2 + i, 1, str(v), wrap)
+
+    # ------------------------------------------------------------ checks
+    def sanity_check(self):
+        kpis = {(k["agg"], k["y"]): k["cached"] for k in self.manifest["kpis"]}
+        for (agg, y), v in kpis.items():
+            if agg in ("sum", "count"):
+                self.checks.append({"what": f"KPI {agg}({y or 'rows'}) vs data",
+                                    "got": v, "expected": expected_value(self.df, agg, y)})
+        failed = []
+        for chk in self.checks:
+            if chk.get("skip"):
+                chk["ok"] = True
+                continue
+            exp, got = chk["expected"] or 0, chk["got"] or 0
+            drift = abs(got - exp) / (abs(exp) or 1)
+            chk["drift"] = drift
+            chk["ok"] = drift < 0.001
+            if not chk["ok"]:
+                failed.append(chk)
+        if failed:
+            raise AssertionError("sanity check failed: " + json.dumps(failed, default=str))
+
+
+def build(spec_path: Path, out: Path | None = None) -> dict:
+    spec = load_spec(spec_path)
+    src = resolve(spec, spec["source"])
+    df = read_any(src, spec.get("sheet"))
+    if df.empty:
+        raise SpecError(f"{src} has no rows")
+    df, notes = prepare(df, spec)
+    out = out or resolve(spec, spec["output"])
+    out.parent.mkdir(parents=True, exist_ok=True)
+    manifest = Builder(spec, df, notes, out).build()
+    manifest["output"] = str(out.resolve())
+    manifest["source"] = str(src.resolve())
+    manifest["rows"] = len(df)
+    man_path = out.with_suffix(".manifest.json")
+    man_path.write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")
+    return manifest
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("spec")
+    parser.add_argument("--out", help="output .xlsx (default: the spec's output)")
+    args = parser.parse_args()
+    try:
+        m = build(Path(args.spec), Path(args.out) if args.out else None)
+    except SpecError as e:
+        print(f"Spec problem: {e}", file=sys.stderr)
+        sys.exit(2)
+    except AssertionError as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(3)
+    summary = {
+        "output": m["output"], "rows": m["rows"],
+        "filter": (m["filter"] or {}).get("label"),
+        "filter_values": len((m["filter"] or {}).get("values", [])),
+        "kpis": len(m["kpis"]), "charts": len(m["tables"]),
+        "sanity_check": "PASS" if all(c["ok"] for c in m["checks"]) else "FAIL",
+        "notes": m["notes"],
+    }
+    print(json.dumps(summary, indent=2))
+
+
+if __name__ == "__main__":
+    main()

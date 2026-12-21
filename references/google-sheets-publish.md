@@ -10,7 +10,9 @@ anyway.
 ## How
 
 1. Read the generated `.xlsx` file as bytes; base64-encode.
-2. Call `mcp__claude_ai_Google_Drive__create_file`:
+2. Call the Google Drive connector's create-file tool (in Claude Code:
+   `mcp__claude_ai_Google_Drive__create_file`; the name differs on other surfaces, so look
+   for the Drive tool that creates a file from base64 content):
    - `title`: a human-readable dashboard name (not the raw filename).
    - `contentMimeType`: `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
    - `base64Content`: the encoded bytes.
@@ -30,6 +32,14 @@ anyway.
   conversion — re-hide manually in Sheets if not), exact column widths.
 - Always state this trade-off in `dashboard_report.md` — don't let the user discover chart
   fidelity loss on their own.
+
+## Not verified automatically
+
+`verify_dashboard.py` checks the formulas in LibreOffice, not in Google Sheets. Sheets
+supports every function and criterion form the engine writes (`SUMIFS`, `AVERAGEIFS`,
+`MINIFS`, `MAXIFS`, `IFERROR`, `"=" & value` criteria with `~` escapes), but after
+publishing, change the dropdown once in the Sheet and check that a KPI card moves. Say in
+the report whether that was done.
 
 ## Failure handling
 

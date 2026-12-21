@@ -1,0 +1,51 @@
+name: tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -r requirements-dev.txt
+      # LibreOffice tests skip themselves here; they run in the job below
+      - run: python -m pytest -q tests
+
+  libreoffice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install LibreOffice Calc and poppler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-calc poppler-utils
+      - run: pip install -r requirements-dev.txt
+      - name: Full test suite, including formula recalculation in LibreOffice
+        run: python -m pytest -q tests
+      - name: Build, verify and render the example
+        run: |
+          python scripts/build_dashboard.py examples/sample_spec.json
+          python scripts/verify_dashboard.py examples/sample_spec.json
+          python scripts/render_preview.py examples/dashboard/sample_sales_dashboard.xlsx --pages 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: example-dashboard
+          path: |
+            examples/dashboard/*.xlsx
+            examples/dashboard/preview/*.png
