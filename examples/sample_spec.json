@@ -1,6 +1,6 @@
 {
   "title": "Sales Dashboard (synthetic demo)",
-  "subtitle": "Randomly generated orders, 2023-2025. Revenue in millions. Pick a region in the yellow cell.",
+  "subtitle": "Randomly generated orders, 2023-2025. Revenue in millions. Pick a region in the box.",
   "source": "sample_sales.csv",
   "output": "dashboard/sample_sales_dashboard.xlsx",
   "lang": "en",

@@ -31,6 +31,7 @@ relative to the spec file's own folder. A complete, working example is
 | `source` | yes | Row-level data: csv, tsv, xlsx, parquet, json, jsonl. |
 | `sheet` | no | Sheet name or index when `source` is an xlsx. |
 | `output` | yes | Where to write the `.xlsx`. A `.manifest.json` is written next to it. |
+| `theme` | no | `ocean` (default, navy header, blue accent), `forest` (green), `sunset` (plum header, orange accent) or `slate` (charcoal, indigo). Sets the header band, card accents and series colors; the page, cards and text stay neutral. |
 | `lang` | no | `en` (default) or `id`: language of the workbook's own labels (hint text, sheet names Insights/Temuan and About/Tentang, month names, "Other"/"Lainnya"). Your titles and labels are used as written. |
 | `date_column` | when any chart or the filter uses dates | Parsed with `pandas.to_datetime(format="mixed")`. Unparseable rows still count in totals but sit in no date bucket (noted on the About sheet). |
 | `filter` | no | `null` for no filter. `{"column": "region"}` for a categorical dropdown, or `{"column": "<date_column>", "by": "year"}` / `"by": "quarter"` for a period dropdown. Optional `label`. Optional `default`: the value the dropdown starts on (default `(All)`), e.g. the latest year; the cached numbers match it. At most 30 distinct values. |

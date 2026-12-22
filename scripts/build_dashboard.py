@@ -32,23 +32,57 @@ from dashboard_core import (  # noqa: E402
     load_spec, prepare, py, read_any, resolve)
 
 # ---------------------------------------------------------------- style
-BLUE, AQUA, YELLOW = "#2A78D6", "#1BAF7A", "#EDA100"
-PALETTE = [BLUE, AQUA, YELLOW, "#7A5CC7", "#E0663A", "#3E8E9E", "#C2417F", "#8A8F3C"]
-RAMP_LIGHT, RAMP_DARK = "#86B6EF", "#0D366B"
-INK, INK_2, MUTED = "#0B0B0B", "#52514E", "#898781"
-GOOD, BAD = "#1B7A3E", "#D03B3B"
-GRID, AXIS, CARD_FILL, CONTROL_FILL = "#E1E0D9", "#C3C2B7", "#F7F6F3", "#FFF6DD"
+INK, INK_2, MUTED = "#111827", "#4B5563", "#8A94A6"
+GOOD, BAD = "#15803D", "#DC2626"
+GRID, AXIS = "#E8EBF0", "#CBD2DC"
+PAGE_BG, CARD_FILL, CARD_BORDER = "#F2F4F8", "#FFFFFF", "#E1E5EC"
+FONT = "Calibri"
+
+# A theme sets the header band, the accent and the series colors. Everything else
+# (page, cards, text) stays neutral so any theme reads well.
+THEMES = {
+    "ocean": {"header": "#0F2747", "header_sub": "#A9BEDB", "accent": "#2A78D6",
+              "palette": ["#2A78D6", "#1BAF7A", "#EDA100", "#7A5CC7", "#E0663A", "#3E8E9E",
+                          "#C2417F", "#8A8F3C"],
+              "ramp": ("#A7C9F2", "#0D366B")},
+    "forest": {"header": "#123D26", "header_sub": "#A6CBB3", "accent": "#1B7A4A",
+               "palette": ["#1B7A4A", "#E0A21B", "#2F7FB8", "#C2553A", "#6E8B3D", "#7A5CC7",
+                           "#3E8E9E", "#C2417F"],
+               "ramp": ("#A6D8B8", "#0E4A2B")},
+    "sunset": {"header": "#3B1F3F", "header_sub": "#D6B6CF", "accent": "#E0663A",
+               "palette": ["#E0663A", "#2A78D6", "#EDA100", "#7A5CC7", "#1BAF7A", "#C2417F",
+                           "#3E8E9E", "#8A8F3C"],
+               "ramp": ("#F6C1A6", "#8A2E12")},
+    "slate": {"header": "#1F2937", "header_sub": "#B6BFCC", "accent": "#4F46E5",
+              "palette": ["#4F46E5", "#0EA5A4", "#F59E0B", "#EC4899", "#10B981", "#6366F1",
+                          "#64748B", "#EF4444"],
+              "ramp": ("#C7D2FE", "#312E81")},
+}
+
+# Dashboard grid: A = margin, then three cards of 4 columns with a narrow gap column.
+COL_W, GAP_W, MARGIN_W = 12, 2.5, 2.5
+CARD_COLS = (1, 6, 11)          # B, G, L
+GAP_COLS = (5, 10)              # F, K
+COL_PX = int(COL_W * 7 + 0.5) + 5
+GAP_PX = int(GAP_W * 7 + 0.5) + 5
+CONTENT_PX = 12 * COL_PX + 2 * GAP_PX
+CHART_W = (CONTENT_PX - GAP_PX) // 2
+CHART_H = 320
+CHART_ROWS = 17                 # 17 rows x 20 px = chart height + a 20 px gap
+KPI_TOP = 7
 
 TEXT = {
     "en": {"filter": "Filter", "all_data": "all data", "follows": "follows the filter",
-           "hint": "Pick a value in the yellow cell. Cards and charts marked ● follow it.",
+           "hint": "Pick a value in the box. Cards and charts marked ● follow it.",
+           "sec_kpi": "KEY NUMBERS", "sec_charts": "TRENDS & BREAKDOWN",
            "insights": "Insights", "about": "About", "other": "Other",
            "computed_on_all": "Computed on all data (the filter does not change this sheet).",
            "delta_fmt": '"▲ "0.0%" vs same months last year";"▼ "0.0%" vs same months last year";"0.0% vs same months last year"',
            "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
                       "Nov", "Dec"]},
     "id": {"filter": "Filter", "all_data": "semua data", "follows": "ikut filter",
-           "hint": "Pilih nilai di sel kuning. Kartu dan grafik bertanda ● ikut berubah.",
+           "hint": "Pilih nilai di kotak. Kartu dan grafik bertanda ● ikut berubah.",
+           "sec_kpi": "ANGKA UTAMA", "sec_charts": "TREN & RINCIAN",
            "insights": "Temuan", "about": "Tentang", "other": "Lainnya",
            "computed_on_all": "Dihitung dari semua data (filter tidak mengubah sheet ini).",
            "delta_fmt": '"▲ "0.0%" vs periode sama tahun lalu";"▼ "0.0%" vs periode sama tahun lalu";"0.0% vs periode sama tahun lalu"',
@@ -72,12 +106,13 @@ def initial_selection(spec: dict, values: list):
     raise SpecError(f'filter default "{default}" is not one of the filter values {values}')
 
 
-def ramp(n: int) -> list[str]:
+def ramp(n: int, theme: dict) -> list[str]:
     """Ordinal light->dark colors (oldest -> newest)."""
     if n <= 1:
-        return [BLUE]
-    a = [int(RAMP_LIGHT[i:i + 2], 16) for i in (1, 3, 5)]
-    b = [int(RAMP_DARK[i:i + 2], 16) for i in (1, 3, 5)]
+        return [theme["accent"]]
+    light, dark = theme["ramp"]
+    a = [int(light[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(dark[i:i + 2], 16) for i in (1, 3, 5)]
     return ["#" + "".join(f"{round(a[c] + (b[c] - a[c]) * k / (n - 1)):02X}" for c in range(3))
             for k in range(n)]
 
@@ -95,6 +130,7 @@ class Builder:
     def __init__(self, spec: dict, df: pd.DataFrame, notes: list[str], out: Path):
         self.spec, self.df, self.notes, self.out = spec, df, notes, out
         self.lang = TEXT.get(spec.get("lang", "en"), TEXT["en"])
+        self.t = THEMES[spec.get("theme", "ocean")]
         self.n = len(df)
         self.fcol = filter_column(spec)
         self.fvals = filter_values(df, spec)
@@ -108,6 +144,7 @@ class Builder:
 
     # ------------------------------------------------------------ helpers
     def f(self, **props):
+        props.setdefault("font_name", FONT)
         key = tuple(sorted(props.items()))
         if key not in self.fmt:
             self.fmt[key] = self.wb.add_format(props)
@@ -176,7 +213,7 @@ class Builder:
         cols += helper
         self.letters = {c: xl_col_to_name(i) for i, c in enumerate(cols)}
         ws = self.data
-        head = self.f(bold=True, font_color="#FFFFFF", bg_color=INK_2)
+        head = self.f(bold=True, font_color="#FFFFFF", bg_color=self.t["header"])
         date_fmt = self.f(num_format="yyyy-mm-dd")
         for i, c in enumerate(cols):
             ws.write_string(0, i, c, head)
@@ -220,13 +257,25 @@ class Builder:
         ws.set_landscape()
         ws.set_paper(9)  # A4
         ws.fit_to_pages(1, 0)
-        ws.set_margins(left=0.4, right=0.4, top=0.4, bottom=0.4)
-        ws.set_column("A:A", 2)
-        ws.set_column("B:P", 10.5)
-        ws.set_row(0, 30)
-        ws.write("B1", self.spec["title"], self.f(font_size=18, bold=True, font_color=INK))
-        if self.spec.get("subtitle"):
-            ws.write("B2", self.spec["subtitle"], self.f(font_size=10, font_color=MUTED))
+        ws.set_margins(left=0.3, right=0.3, top=0.3, bottom=0.3)
+        th = self.t
+        page = self.f(bg_color=PAGE_BG)
+        band = self.f(bg_color=th["header"])
+        # neutral page everywhere, a colored header band on rows 1-5
+        ws.set_column("A:A", MARGIN_W, page)
+        for c in range(1, 15):
+            ws.set_column(c, c, GAP_W if c in GAP_COLS else COL_W, page)
+        ws.set_column("P:P", MARGIN_W, page)
+        ws.set_column("Q:Z", 9, page)
+        for r, h in enumerate((40, 20, 8, 26, 14)):
+            ws.set_row(r, h, band)
+        ws.set_row(5, 12, page)
+        ws.write("B1", self.spec["title"],
+                 self.f(font_size=20, bold=True, font_color="#FFFFFF", bg_color=th["header"],
+                        valign="bottom"))
+        ws.write("B2", self.spec.get("subtitle", ""),
+                 self.f(font_size=10, font_color=th["header_sub"], bg_color=th["header"],
+                        valign="top"))
         calc.write_string(0, 0, "filter criterion", self.f(italic=True, font_color=MUTED))
         calc.set_column("A:A", 24)
         calc.set_column("B:B", 16)
@@ -236,7 +285,8 @@ class Builder:
         f = self.spec["filter"]
         label = f.get("label") or f["column"].replace("_", " ").title()
         ws.write("B4", f"{self.lang['filter']}: {label}",
-                 self.f(bold=True, font_color=INK_2, align="right"))
+                 self.f(bold=True, font_color="#FFFFFF", bg_color=self.t["header"],
+                        align="right", valign="vcenter"))
         # list of dropdown options lives on Calc (a literal list is capped at 255 chars)
         calc.write_string(1, 0, "filter options", self.f(italic=True, font_color=MUTED))
         opts = [ALL] + self.fvals
@@ -246,15 +296,16 @@ class Builder:
             else:
                 calc.write_number(1, 3 + i, v)
         last = xl_col_to_name(3 + len(opts) - 1)
-        ws.merge_range("C4:D4", "", self.f(bold=True, bg_color=CONTROL_FILL, border=1,
-                                            border_color=YELLOW, align="center"))
+        ctl = self.f(bold=True, font_size=11, font_color=INK, bg_color="#FFFFFF", border=2,
+                     border_color=self.t["accent"], align="center", valign="vcenter")
+        ws.merge_range("C4:D4", "", ctl)
         ws.data_validation("C4", {"validate": "list", "source": f"={CALC}!$D$2:${last}$2",
                                   "error_message": "Pick a value from the list."})
-        ws.write("E4", self.lang["hint"], self.f(italic=True, font_size=9, font_color=MUTED))
+        ws.write("E4", "  " + self.lang["hint"],
+                 self.f(italic=True, font_size=9, font_color=self.t["header_sub"],
+                        bg_color=self.t["header"], valign="vcenter"))
         calc.write_formula(0, 1, f'="="&SUBSTITUTE(SUBSTITUTE(SUBSTITUTE({SEL},"~","~~"),'
                                  f'"*","~*"),"?","~?")', None, criterion(self.sel))
-        ctl = self.f(bold=True, bg_color=CONTROL_FILL, border=1, border_color=YELLOW,
-                     align="center")
         if isinstance(self.sel, str):
             ws.write_string("C4", self.sel, ctl)
         else:
@@ -263,19 +314,35 @@ class Builder:
                                    "initial": self.sel,
                                    "label": label, "values": self.fvals}
 
+    def section(self, row: int, text: str):
+        self.dash.set_row(row, 18)
+        self.dash.write(row, 1, text, self.f(bold=True, font_size=9, font_color=MUTED,
+                                             bg_color=PAGE_BG, valign="bottom"))
+
     def write_kpis(self):
         ws = self.dash
-        lab = self.f(bold=True, font_size=9, font_color=INK_2, bg_color=CARD_FILL,
-                     align="center", valign="vcenter")
-        sub = self.f(font_size=8, font_color=MUTED, bg_color=CARD_FILL, align="center")
-        for i, k in enumerate(self.spec.get("kpis", [])):
-            row = 5 + (i // 3) * 5
-            col = 1 + (i % 3) * 5
+        kpis = self.spec.get("kpis", [])
+        if not kpis:
+            self.kpi_rows = KPI_TOP - 1
+            return
+        self.section(KPI_TOP - 1, self.lang["sec_kpi"])
+        side = {"left": 1, "right": 1, "left_color": CARD_BORDER, "right_color": CARD_BORDER}
+        base = {"bg_color": CARD_FILL, "valign": "vcenter", "align": "left", "indent": 1}
+        for i, k in enumerate(kpis):
+            row = KPI_TOP + (i // 3) * 5
+            col = CARD_COLS[i % 3]
+            for r, h in zip(range(row, row + 5), (24, 22, 22, 20, 14)):
+                ws.set_row(r, h, self.f(bg_color=PAGE_BG) if r == row + 4 else None)
+            accent = self.t["palette"][i % len(self.t["palette"])]
             reactive = k.get("reactive", True) and bool(self.fcol)
             agg, y = k["agg"], k.get("column")
             num_fmt = k.get("format") or ("#,##0.00" if agg == "avg" else "#,##0")
-            val = self.f(font_size=20, bold=True, font_color=INK, bg_color=CARD_FILL,
-                         align="center", valign="vcenter", num_format=num_fmt)
+            lab = self.f(**base, **side, top=5, top_color=accent, bold=True, font_size=9,
+                         font_color=INK_2)
+            val = self.f(**base, **side, font_size=22, bold=True, font_color=INK,
+                         num_format=num_fmt)
+            sub = self.f(**base, **side, bottom=1, bottom_color=CARD_BORDER, font_size=8,
+                         font_color=MUTED)
             title = ("● " if reactive else "") + k["label"]
             ws.merge_range(row, col, row, col + 3, title, lab)
             cached = self.cache(agg, y, reactive)
@@ -287,8 +354,8 @@ class Builder:
                      "reactive": reactive, "cached": cached}
             if k.get("compare") == "previous_year":
                 formula, cached_delta = self.compare_formula(agg, y, reactive)
-                dfmt = self.f(font_size=8, bold=True, bg_color=CARD_FILL, align="center",
-                              num_format=self.lang["delta_fmt"])
+                dfmt = self.f(**base, **side, bottom=1, bottom_color=CARD_BORDER, font_size=9,
+                              bold=True, font_color=INK_2, num_format=self.lang["delta_fmt"])
                 ws.merge_range(row + 3, col, row + 3, col + 3, "", dfmt)
                 ws.write_formula(row + 3, col, formula, dfmt,
                                  "" if cached_delta is None else cached_delta)
@@ -305,8 +372,7 @@ class Builder:
                                          else self.lang["all_data"])
                 ws.merge_range(row + 3, col, row + 3, col + 3, note, sub)
             self.manifest["kpis"].append(entry)
-        self.kpi_rows = 5 + (((len(self.spec.get("kpis", [])) - 1) // 3) + 1) * 5 \
-            if self.spec.get("kpis") else 5
+        self.kpi_rows = KPI_TOP + ((len(kpis) - 1) // 3 + 1) * 5
 
     def compare_formula(self, agg: str, y: str | None, reactive: bool):
         """Same-period change vs the previous year: the selected year (or the latest one)
@@ -359,12 +425,18 @@ class Builder:
     def write_charts(self):
         charts = self.spec.get("charts", [])
         self.calc_row = 3
+        if not charts:
+            return
+        self.section(self.kpi_rows, self.lang["sec_charts"])
         top = self.kpi_rows + 1
         for i, c in enumerate(charts):
-            row = top + (i // 2) * 18
-            col = 1 + (i % 2) * 8
+            row = top + (i // 2) * CHART_ROWS
             chart = self.chart(c, i)
-            self.dash.insert_chart(row, col, chart, {"x_offset": 4, "y_offset": 4})
+            # both charts are anchored at column B; the second sits one gap to the right
+            x = 0 if i % 2 == 0 else CHART_W + GAP_PX
+            self.dash.insert_chart(row, 1, chart, {"x_offset": x, "y_offset": 2})
+        last = top + ((len(charts) - 1) // 2 + 1) * CHART_ROWS
+        self.dash.print_area(0, 0, last, 15)
 
     def chart(self, c: dict, idx: int):
         agg, y = c.get("agg", "sum"), c.get("y")
@@ -536,37 +608,43 @@ class Builder:
         ch = self.wb.add_chart(opts)
         cat_ref = [CALC, hdr + 1, label_col, hdr + n_rows, label_col]
         multi = len(cols) > 1
-        colors = (ramp(len(cols)) if series_specs and series_specs[0][0] == "_year"
-                  else PALETTE)
+        is_years = bool(series_specs) and series_specs[0][0] == "_year"
+        colors = ramp(len(cols), self.t) if is_years else self.t["palette"]
         for j in range(len(cols)):
             color = colors[j % len(colors)]
             s = {"name": [CALC, hdr, 2 + j], "categories": cat_ref,
                  "values": [CALC, hdr + 1, value_col + j, hdr + n_rows, value_col + j]}
             if kind == "line":
-                s["line"] = {"color": color, "width": 2.25}
+                newest = j == len(cols) - 1
+                s["line"] = {"color": color, "width": 3 if newest or not multi else 1.75}
                 s["marker"] = {"type": "none"}
             else:
                 s["fill"] = {"color": color}
                 s["border"] = {"none": True}
-                s["gap"] = 60
+                s["gap"] = 45 if kind == "bar" else 70
+                if typ == "stacked_column":
+                    s["border"] = {"color": "#FFFFFF", "width": 0.75}
             if not multi and kind != "line":
                 s["data_labels"] = {"value": True, "num_format": num_fmt,
-                                    "font": {"size": 8, "color": INK_2}}
+                                    "font": {"name": FONT, "size": 9, "color": INK_2}}
             ch.add_series(s)
         mark = "● " if reactive else ""
-        ch.set_title({"name": mark + c["title"],
-                      "name_font": {"size": 11, "bold": True, "color": INK}})
-        ch.set_chartarea({"border": {"none": True}, "fill": {"color": "#FFFFFF"}})
-        ch.set_plotarea({"border": {"none": True}, "fill": {"color": "#FFFFFF"}})
-        ch.set_legend({"position": "bottom", "font": {"size": 9, "color": INK_2}} if multi
-                      else {"none": True})
-        value_axis = {"num_font": {"size": 8, "color": MUTED}, "num_format": num_fmt,
+        ch.set_title({"name": mark + c["title"], "overlay": False,
+                      "name_font": {"name": FONT, "size": 12, "bold": True, "color": INK}})
+        ch.set_chartarea({"border": {"color": CARD_BORDER, "width": 0.75},
+                          "fill": {"color": "#FFFFFF"}})
+        ch.set_plotarea({"border": {"none": True}, "fill": {"none": True}})
+        ch.set_legend({"position": "top", "font": {"name": FONT, "size": 9, "color": INK_2}}
+                      if multi else {"none": True})
+        tick_font = {"name": FONT, "size": 9, "color": MUTED}
+        value_axis = {"num_font": tick_font, "num_format": num_fmt,
                       "line": {"none": True}, "min": 0, "major_tick_mark": "none",
                       "major_gridlines": {"visible": True,
-                                          "line": {"color": GRID, "width": 0.75}}}
+                                          "line": {"color": GRID, "width": 0.75,
+                                                   "dash_type": "dash"}}}
         if not multi and kind != "line":
             value_axis = {"visible": False, "min": 0, "major_gridlines": {"visible": False}}
-        cat_axis = {"num_font": {"size": 8, "color": MUTED}, "line": {"color": AXIS},
+        cat_axis = {"num_font": dict(tick_font, color=INK_2), "line": {"color": AXIS},
                     "major_tick_mark": "none"}
         if kind == "bar":
             cat_axis["reverse"] = True  # largest at the top
@@ -575,22 +653,35 @@ class Builder:
         else:
             ch.set_x_axis(cat_axis)
             ch.set_y_axis(value_axis)
-        ch.set_size({"width": 610, "height": 340})
+        ch.set_size({"width": CHART_W, "height": CHART_H})
         return ch
 
     # ------------------------------------------------------------ text sheets
     def write_insights(self):
         ws = self.ins
         ws.hide_gridlines(2)
-        ws.set_column("A:A", 4)
+        ws.set_column("A:A", 5)
         ws.set_column("B:B", 110)
-        ws.write("B1", self.lang["insights"], self.f(font_size=16, bold=True))
-        ws.write("B2", self.lang["computed_on_all"], self.f(italic=True, font_color=MUTED))
+        self.text_header(ws, self.lang["insights"], self.lang["computed_on_all"], 2)
         lines = self.insight_lines()
+        num = self.f(bold=True, font_color=self.t["accent"], align="right", valign="top")
         for i, line in enumerate(lines):
-            ws.write(3 + i, 0, f"{i + 1}.", self.f(font_color=MUTED, align="right"))
-            ws.write_string(3 + i, 1, line, self.f(text_wrap=True, valign="top"))
+            ws.set_row(3 + i, 22)
+            ws.write(3 + i, 0, f"{i + 1}", num)
+            ws.write_string(3 + i, 1, line, self.f(text_wrap=True, valign="top", font_color=INK))
         self.manifest["insights"] = lines
+
+    def text_header(self, ws, title: str, sub: str, ncols: int):
+        band = self.f(bg_color=self.t["header"])
+        ws.set_row(0, 34, band)
+        ws.set_row(1, 18, band)
+        ws.write(0, 1 if ncols == 2 and ws is self.ins else 0, title,
+                 self.f(font_size=16, bold=True, font_color="#FFFFFF",
+                        bg_color=self.t["header"], valign="bottom"))
+        if sub:
+            ws.write(1, 1, sub, self.f(italic=True, font_size=9,
+                                       font_color=self.t["header_sub"],
+                                       bg_color=self.t["header"], valign="top"))
 
     def insight_lines(self) -> list[str]:
         out = list(self.spec.get("insights_extra", []))
@@ -648,10 +739,10 @@ class Builder:
         ]
         if self.spec.get("about"):
             rows.insert(2, ("About the data", self.spec["about"]))
-        ws.write("A1", self.lang["about"], self.f(font_size=16, bold=True))
+        self.text_header(ws, self.lang["about"], "", 2)
         for i, (k, v) in enumerate(rows):
-            ws.write_string(2 + i, 0, k, bold)
-            ws.write_string(2 + i, 1, str(v), wrap)
+            ws.write_string(3 + i, 0, k, bold)
+            ws.write_string(3 + i, 1, str(v), wrap)
 
     # ------------------------------------------------------------ checks
     def sanity_check(self):

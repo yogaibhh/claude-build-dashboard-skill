@@ -27,7 +27,8 @@ MAX_FILTER_VALUES = 30
 MAX_SERIES = 8
 
 
-TOP_KEYS = {"title", "subtitle", "source", "sheet", "output", "lang", "author", "about",
+THEMES = ("ocean", "forest", "sunset", "slate")
+TOP_KEYS = {"title", "subtitle", "source", "sheet", "output", "lang", "theme", "author", "about",
             "date_column", "filter", "kpis", "charts", "data_columns", "insights_extra"}
 FILTER_KEYS = {"column", "by", "label", "default"}
 KPI_KEYS = {"label", "column", "agg", "format", "reactive", "note", "compare"}
@@ -90,6 +91,8 @@ def validate_spec(spec: dict) -> None:
     _check_keys(spec, TOP_KEYS, "spec")
     if spec.get("lang", "en") not in ("en", "id"):
         raise SpecError('lang must be "en" or "id"')
+    if spec.get("theme", "ocean") not in THEMES:
+        raise SpecError(f"theme must be one of {list(THEMES)}")
     for key in ("title", "source", "output"):
         if not spec.get(key):
             raise SpecError(f'spec is missing "{key}"')
