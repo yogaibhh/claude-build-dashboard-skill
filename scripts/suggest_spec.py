@@ -91,6 +91,11 @@ def suggest(profile: dict, title: str | None = None, lang: str = "en",
             k["format"] = "#,##0.00"
         kpis.append(k)
     kpis.insert(1 if kpis else 0, {"label": "Records", "agg": "count"})
+    if date and date.get("n_years", 0) >= 2 and not (filt and filt.get("by") == "quarter"):
+        for k in kpis[:2]:  # headline cards: change vs the same months last year
+            k["compare"] = "previous_year"
+    if filt and filt.get("by") == "year" and date and date.get("max"):
+        filt["default"] = int(str(date["max"])[:4])  # open on the latest year
     spec["kpis"] = kpis[:MAX_KPIS]
 
     # ---- charts

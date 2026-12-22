@@ -29,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dashboard_core import (  # noqa: E402
-    ALL, close, expected_value, load_spec, prepare, read_any, resolve)
+    ALL, close, expected_delta, expected_value, load_spec, prepare, read_any, resolve)
 
 RECALC_ALWAYS = """<?xml version="1.0" encoding="UTF-8"?>
 <oor:items xmlns:oor="http://openoffice.org/2001/registry"
@@ -89,6 +89,7 @@ def verify(spec_path: Path, xlsx: Path | None = None, max_values: int = 6) -> di
         return {"status": "SKIPPED", "reason": "LibreOffice (soffice) not found"}
 
     f = manifest.get("filter")
+    by_year = (spec.get("filter") or {}).get("by") == "year"
     selections = [ALL] + (f["values"][:max_values] if f else [])
     results, mismatches = [], []
     with tempfile.TemporaryDirectory() as tmp:
@@ -117,6 +118,16 @@ def verify(spec_path: Path, xlsx: Path | None = None, max_values: int = 6) -> di
                 if not close(got, exp):
                     mismatches.append({"filter": sel, "cell": k["cell"], "what": k["label"],
                                        "got": got, "expected": exp})
+                if k.get("compare_cell"):
+                    exp = expected_delta(df, k["agg"], k["y"],
+                                         f["column"] if f and k["reactive"] else None,
+                                         sel if k["reactive"] else ALL, by_year)
+                    got = read_cell(computed, k["compare_cell"])
+                    n_cells += 1
+                    if not close(got, exp):
+                        mismatches.append({"filter": sel, "cell": k["compare_cell"],
+                                           "what": f'{k["label"]} vs previous year',
+                                           "got": got, "expected": exp})
             for t in manifest["tables"]:
                 for row in t["rows"]:
                     exp = expected_value(df, t["agg"], t["y"], where=row.get("where"),
@@ -130,6 +141,24 @@ def verify(spec_path: Path, xlsx: Path | None = None, max_values: int = 6) -> di
                                            "what": f'{t["title"]} / {row["label"]} / '
                                                    f'{row["series"]}',
                                            "got": got, "expected": exp})
+                s = t.get("sorted")
+                if s:  # the live-sorted copy must be the same rows, largest first
+                    n = len(s["label_cells"])
+                    base = t["rows"][:n]
+                    vals = [expected_value(df, t["agg"], t["y"], where=r.get("where"),
+                                           filter_col=f and f["column"],
+                                           filter_sel=sel if t["reactive"] else ALL)
+                            for r in base]
+                    order = sorted(range(n), key=lambda i: (-(vals[i] or 0), i))
+                    for k, src in enumerate(order):
+                        got_l = read_cell(computed, s["label_cells"][k])
+                        got_v = read_cell(computed, s["value_cells"][k])
+                        n_cells += 2
+                        if str(got_l) != str(base[src]["label"]) or not close(got_v, vals[src]):
+                            mismatches.append({"filter": sel, "cell": s["value_cells"][k],
+                                               "what": f'{t["title"]} sorted #{k + 1}',
+                                               "got": [got_l, got_v],
+                                               "expected": [base[src]["label"], vals[src]]})
             results.append({"filter": sel, "cells_checked": n_cells})
     return {"status": "PASS" if not mismatches else "FAIL", "engine": "LibreOffice",
             "selections": results, "mismatches": mismatches[:50],

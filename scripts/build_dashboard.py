@@ -27,7 +27,8 @@ from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dashboard_core import (  # noqa: E402
-    ALL, MAX_SERIES, SpecError, col_of, expected_value, filter_column, filter_values,
+    ALL, MAX_SERIES, SpecError, col_of, expected_delta, expected_value, filter_column,
+    filter_values,
     load_spec, prepare, py, read_any, resolve)
 
 # ---------------------------------------------------------------- style
@@ -35,6 +36,7 @@ BLUE, AQUA, YELLOW = "#2A78D6", "#1BAF7A", "#EDA100"
 PALETTE = [BLUE, AQUA, YELLOW, "#7A5CC7", "#E0663A", "#3E8E9E", "#C2417F", "#8A8F3C"]
 RAMP_LIGHT, RAMP_DARK = "#86B6EF", "#0D366B"
 INK, INK_2, MUTED = "#0B0B0B", "#52514E", "#898781"
+GOOD, BAD = "#1B7A3E", "#D03B3B"
 GRID, AXIS, CARD_FILL, CONTROL_FILL = "#E1E0D9", "#C3C2B7", "#F7F6F3", "#FFF6DD"
 
 TEXT = {
@@ -42,12 +44,14 @@ TEXT = {
            "hint": "Pick a value in the yellow cell. Cards and charts marked ● follow it.",
            "insights": "Insights", "about": "About", "other": "Other",
            "computed_on_all": "Computed on all data (the filter does not change this sheet).",
+           "delta_fmt": '"▲ "0.0%" vs same months last year";"▼ "0.0%" vs same months last year";"0.0% vs same months last year"',
            "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
                       "Nov", "Dec"]},
     "id": {"filter": "Filter", "all_data": "semua data", "follows": "ikut filter",
            "hint": "Pilih nilai di sel kuning. Kartu dan grafik bertanda ● ikut berubah.",
            "insights": "Temuan", "about": "Tentang", "other": "Lainnya",
            "computed_on_all": "Dihitung dari semua data (filter tidak mengubah sheet ini).",
+           "delta_fmt": '"▲ "0.0%" vs periode sama tahun lalu";"▼ "0.0%" vs periode sama tahun lalu";"0.0% vs periode sama tahun lalu"',
            "months": ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt",
                       "Nov", "Des"]},
 }
@@ -55,6 +59,17 @@ TEXT = {
 DASH, CALC, DATA = "Dashboard", "Calc", "Data"
 SEL = f"{DASH}!$C$4"
 CRIT = f"{CALC}!$B$1"
+
+
+def initial_selection(spec: dict, values: list):
+    """The dropdown's starting value: the spec's filter.default, else (All)."""
+    default = (spec.get("filter") or {}).get("default", ALL)
+    if default == ALL:
+        return ALL
+    for v in values:
+        if v == default or str(v) == str(default):
+            return v
+    raise SpecError(f'filter default "{default}" is not one of the filter values {values}')
 
 
 def ramp(n: int) -> list[str]:
@@ -83,6 +98,7 @@ class Builder:
         self.n = len(df)
         self.fcol = filter_column(spec)
         self.fvals = filter_values(df, spec)
+        self.sel = initial_selection(spec, self.fvals)
         self.manifest = {"spec_title": spec["title"], "filter": None, "kpis": [], "tables": [],
                          "notes": notes}
         self.checks: list[dict] = []
@@ -110,6 +126,12 @@ class Builder:
             return f'IFERROR(AVERAGEIFS({yr}{args}),"")' if conds else f"AVERAGE({yr})"
         fn = {"min": "MIN", "max": "MAX"}[agg]
         return f"{fn}IFS({yr}{args})" if conds else f"{fn}({yr})"
+
+    def cache(self, agg, y, reactive: bool, where=None, exclude=None):
+        """Cached value for a formula cell, for the dropdown's starting selection."""
+        return expected_value(self.df, agg, y, where=where, exclude=exclude,
+                              filter_col=self.fcol if reactive else None,
+                              filter_sel=self.sel if reactive else ALL)
 
     def formula(self, agg, y, conds, reactive: bool) -> str:
         base = self.agg_expr(agg, y, conds)
@@ -224,14 +246,21 @@ class Builder:
             else:
                 calc.write_number(1, 3 + i, v)
         last = xl_col_to_name(3 + len(opts) - 1)
-        ws.merge_range("C4:D4", ALL, self.f(bold=True, bg_color=CONTROL_FILL, border=1,
+        ws.merge_range("C4:D4", "", self.f(bold=True, bg_color=CONTROL_FILL, border=1,
                                             border_color=YELLOW, align="center"))
         ws.data_validation("C4", {"validate": "list", "source": f"={CALC}!$D$2:${last}$2",
                                   "error_message": "Pick a value from the list."})
         ws.write("E4", self.lang["hint"], self.f(italic=True, font_size=9, font_color=MUTED))
         calc.write_formula(0, 1, f'="="&SUBSTITUTE(SUBSTITUTE(SUBSTITUTE({SEL},"~","~~"),'
-                                 f'"*","~*"),"?","~?")', None, criterion(ALL))
+                                 f'"*","~*"),"?","~?")', None, criterion(self.sel))
+        ctl = self.f(bold=True, bg_color=CONTROL_FILL, border=1, border_color=YELLOW,
+                     align="center")
+        if isinstance(self.sel, str):
+            ws.write_string("C4", self.sel, ctl)
+        else:
+            ws.write_number("C4", self.sel, ctl)
         self.manifest["filter"] = {"cell": "Dashboard!C4", "column": self.fcol,
+                                   "initial": self.sel,
                                    "label": label, "values": self.fvals}
 
     def write_kpis(self):
@@ -249,17 +278,63 @@ class Builder:
                          align="center", valign="vcenter", num_format=num_fmt)
             title = ("● " if reactive else "") + k["label"]
             ws.merge_range(row, col, row, col + 3, title, lab)
-            cached = expected_value(self.df, agg, y)
+            cached = self.cache(agg, y, reactive)
             ws.merge_range(row + 1, col, row + 2, col + 3, "", val)
             ws.write_formula(row + 1, col, self.formula(agg, y, [], reactive), val,
                              "" if cached is None else cached)
-            note = k.get("note") or (self.lang["follows"] if reactive else self.lang["all_data"])
-            ws.merge_range(row + 3, col, row + 3, col + 3, note, sub)
             cell = f"{DASH}!{xl_rowcol_to_cell(row + 1, col)}"
-            self.manifest["kpis"].append({"label": k["label"], "cell": cell, "agg": agg,
-                                          "y": y, "reactive": reactive, "cached": cached})
+            entry = {"label": k["label"], "cell": cell, "agg": agg, "y": y,
+                     "reactive": reactive, "cached": cached}
+            if k.get("compare") == "previous_year":
+                formula, cached_delta = self.compare_formula(agg, y, reactive)
+                dfmt = self.f(font_size=8, bold=True, bg_color=CARD_FILL, align="center",
+                              num_format=self.lang["delta_fmt"])
+                ws.merge_range(row + 3, col, row + 3, col + 3, "", dfmt)
+                ws.write_formula(row + 3, col, formula, dfmt,
+                                 "" if cached_delta is None else cached_delta)
+                # color by sign with conditional formats (number-format colors render
+                # differently across Excel, LibreOffice and Sheets)
+                for crit, color in ((">", GOOD), ("<", BAD)):
+                    ws.conditional_format(row + 3, col, row + 3, col + 3, {
+                        "type": "cell", "criteria": crit, "value": 0,
+                        "format": self.wb.add_format({"font_color": color})})
+                entry["compare_cell"] = f"{DASH}!{xl_rowcol_to_cell(row + 3, col)}"
+                entry["compare_cached"] = cached_delta
+            else:
+                note = k.get("note") or (self.lang["follows"] if reactive
+                                         else self.lang["all_data"])
+                ws.merge_range(row + 3, col, row + 3, col + 3, note, sub)
+            self.manifest["kpis"].append(entry)
         self.kpi_rows = 5 + (((len(self.spec.get("kpis", [])) - 1) // 3) + 1) * 5 \
             if self.spec.get("kpis") else 5
+
+    def compare_formula(self, agg: str, y: str | None, reactive: bool):
+        """Same-period change vs the previous year: the selected year (or the latest one)
+        up to its last month with data, against the same months one year earlier."""
+        if "_year" not in self.df.columns:
+            raise SpecError('"compare": "previous_year" needs a "date_column"')
+        by = (self.spec.get("filter") or {}).get("by")
+        if by == "quarter":
+            raise SpecError('"compare" can\'t be combined with a quarter filter')
+        latest = int(self.df["_year"].max())
+        if by == "year" and reactive:
+            year = f'IF({SEL}="{ALL}",{latest},{SEL})'
+        else:
+            year = str(latest)
+        cutoff = f'MAXIFS({self.rng("_mnum")},{self.rng("_year")},{year})'
+        def part(yr: str) -> list[tuple[str, str]]:
+            return [("_year", f'"="&({yr})'), ("_mnum", f'"<="&{cutoff}')]
+        def ratio(extra):
+            cur = self.agg_expr(agg, y, part(year) + extra)
+            prev = self.agg_expr(agg, y, part(f"{year}-1") + extra)
+            return f'IFERROR({cur}/{prev}-1,"")'
+        if by != "year" and reactive and self.fcol:
+            formula = f'=IF({SEL}="{ALL}",{ratio([])},{ratio([(self.fcol, CRIT)])})'
+        else:
+            formula = "=" + ratio([])
+        cached = expected_delta(self.df, agg, y, self.fcol if reactive else None,
+                                self.sel if reactive else ALL, by == "year")
+        return formula, cached
 
     # ------------------------------------------------------------ charts
     def keys_for(self, name: str, chart: dict, is_x: bool):
@@ -373,7 +448,7 @@ class Builder:
                 conds = [(xcol, f"{CALC}!$B${r + 1}")]
                 if scrit is not None:
                     conds.append((series_specs[0][0], f"{CALC}!${xl_col_to_name(2 + j)}${r0 + 2}"))
-                cached = expected_value(self.df, agg, y, where={**where, **swhere})
+                cached = self.cache(agg, y, reactive, where={**where, **swhere})
                 calc.write_formula(r, 2 + j, self.formula(agg, y, conds, reactive), vfmt,
                                    "" if cached is None else cached)
                 rows.append({"cell": f"{CALC}!{xl_rowcol_to_cell(r, 2 + j)}", "label": label,
@@ -390,27 +465,63 @@ class Builder:
                 total = self.formula(agg, y, conds, reactive)[1:]
                 first = xl_rowcol_to_cell(hdr + 1, 2 + j)
                 last = xl_rowcol_to_cell(hdr + n_rows, 2 + j)
-                cached = expected_value(self.df, agg, y, where=swhere,
-                                        exclude={xcol: xkeys})
+                cached = self.cache(agg, y, reactive, where=swhere, exclude={xcol: xkeys})
                 calc.write_formula(r, 2 + j, f"=({total})-SUM({first}:{last})", vfmt, cached)
                 rows.append({"cell": f"{CALC}!{xl_rowcol_to_cell(r, 2 + j)}",
                              "label": self.lang["other"], "series": cols[j][0],
                              "where": swhere, "exclude": {xcol: [py(k) for k in xkeys]},
                              "cached": cached})
             n_rows += 1
-            share = (cached or 0) / (expected_value(self.df, agg, y) or 1)
+            share = (cached or 0) / (self.cache(agg, y, reactive) or 1)
             if share > 0.2 and len(cols) == 1:
                 self.notes.append(f'chart "{c["title"]}": "{self.lang["other"]}" is '
                                   f"{share:.0%} of the total; consider a larger top_n")
+        # ---- live sorting: when the filter changes, bars re-order largest first
+        n_sorted = len(all_rows)
+        dyn = (reactive and len(cols) == 1 and agg in ("sum", "count")
+               and typ in ("bar", "column") and not str(c["x"]).startswith("@")
+               and c.get("sort", True) and n_sorted > 1)
+        label_col, value_col = 0, 2
+        sorted_info = None
+        if dyn:
+            a, b = hdr + 1, hdr + n_sorted
+            vr = f"$C${a + 1}:$C${b + 1}"
+            calc.write_string(hdr, 3, "rank", self.f(bold=True))
+            calc.write_string(hdr, 5, "sorted label", self.f(bold=True))
+            calc.write_string(hdr, 6, c.get("series_name") or c["title"], self.f(bold=True))
+            vals = [row["cached"] or 0 for row in rows[:n_sorted]]
+            order = sorted(range(n_sorted), key=lambda i: (-vals[i], i))
+            for i in range(n_sorted):
+                r = a + i
+                rank = sorted(range(n_sorted), key=lambda q: (-vals[q], q)).index(i) + 1
+                calc.write_formula(r, 3, f"=SUMPRODUCT(--({vr}>C{r + 1}))"
+                                         f"+SUMPRODUCT(--($C${a + 1}:C{r + 1}=C{r + 1}))",
+                                   None, rank)
+            for k in range(n_sorted):
+                r = a + k
+                src = order[k]
+                match = f"MATCH({k + 1},$D${a + 1}:$D${b + 1},0)"
+                calc.write_formula(r, 5, f"=INDEX($A${a + 1}:$A${b + 1},{match})", None,
+                                   all_rows[src][0])
+                calc.write_formula(r, 6, f"=INDEX({vr},{match})", vfmt, vals[src])
+            if add_other:
+                r = b + 1
+                calc.write_string(r, 5, self.lang["other"])
+                calc.write_formula(r, 6, f"=C{r + 1}", vfmt, rows[-1]["cached"])
+            label_col, value_col = 5, 6
+            sorted_info = {
+                "label_cells": [f"{CALC}!{xl_rowcol_to_cell(a + k, 5)}" for k in range(n_sorted)],
+                "value_cells": [f"{CALC}!{xl_rowcol_to_cell(a + k, 6)}" for k in range(n_sorted)]}
         self.calc_row = hdr + n_rows + 3
 
         self.manifest["tables"].append({"title": c["title"], "type": typ, "agg": agg, "y": y,
-                                        "reactive": reactive, "rows": rows})
+                                        "reactive": reactive, "rows": rows,
+                                        "sorted": sorted_info})
         uses_dates = typ == "line" or any(str(c.get(k, "")).startswith("@")
                                           for k in ("x", "series"))
         if agg in ("sum", "count") and (not other_keys or add_other):
             total_cached = sum((row["cached"] or 0) for row in rows)
-            expected_total = expected_value(self.df, agg, y)
+            expected_total = self.cache(agg, y, reactive)
             self.checks.append({"what": f'chart "{c["title"]}" table total vs data total',
                                 "got": total_cached, "expected": expected_total,
                                 "skip": uses_dates and "_dt" in self.df.columns
@@ -423,14 +534,14 @@ class Builder:
         if typ == "stacked_column":
             opts["subtype"] = "stacked"
         ch = self.wb.add_chart(opts)
-        cat_ref = [CALC, hdr + 1, 0, hdr + n_rows, 0]
+        cat_ref = [CALC, hdr + 1, label_col, hdr + n_rows, label_col]
         multi = len(cols) > 1
         colors = (ramp(len(cols)) if series_specs and series_specs[0][0] == "_year"
                   else PALETTE)
         for j in range(len(cols)):
             color = colors[j % len(colors)]
             s = {"name": [CALC, hdr, 2 + j], "categories": cat_ref,
-                 "values": [CALC, hdr + 1, 2 + j, hdr + n_rows, 2 + j]}
+                 "values": [CALC, hdr + 1, value_col + j, hdr + n_rows, value_col + j]}
             if kind == "line":
                 s["line"] = {"color": color, "width": 2.25}
                 s["marker"] = {"type": "none"}
@@ -544,11 +655,11 @@ class Builder:
 
     # ------------------------------------------------------------ checks
     def sanity_check(self):
-        kpis = {(k["agg"], k["y"]): k["cached"] for k in self.manifest["kpis"]}
-        for (agg, y), v in kpis.items():
-            if agg in ("sum", "count"):
-                self.checks.append({"what": f"KPI {agg}({y or 'rows'}) vs data",
-                                    "got": v, "expected": expected_value(self.df, agg, y)})
+        for k in self.manifest["kpis"]:
+            if k["agg"] in ("sum", "count"):
+                self.checks.append({"what": f"KPI {k['agg']}({k['y'] or 'rows'}) vs data",
+                                    "got": k["cached"],
+                                    "expected": self.cache(k["agg"], k["y"], k["reactive"])})
         failed = []
         for chk in self.checks:
             if chk.get("skip"):

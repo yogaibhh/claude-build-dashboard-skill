@@ -27,6 +27,14 @@ MAX_FILTER_VALUES = 30
 MAX_SERIES = 8
 
 
+TOP_KEYS = {"title", "subtitle", "source", "sheet", "output", "lang", "author", "about",
+            "date_column", "filter", "kpis", "charts", "data_columns", "insights_extra"}
+FILTER_KEYS = {"column", "by", "label", "default"}
+KPI_KEYS = {"label", "column", "agg", "format", "reactive", "note", "compare"}
+CHART_KEYS = {"type", "title", "x", "y", "agg", "series", "bucket", "split_by_year", "top_n",
+              "other", "reactive", "format", "series_name", "sort"}
+
+
 class SpecError(ValueError):
     """The spec asks for something the engine can't build. The message says what to fix."""
 
@@ -63,7 +71,25 @@ def resolve(spec: dict, rel: str) -> Path:
 
 # ---------------------------------------------------------------- validation
 
+def _check_keys(obj: dict, allowed: set[str], where: str) -> None:
+    """Reject unknown fields (a typo like "agregate" would otherwise be silently ignored).
+    Keys starting with "_" are free-form notes and are ignored."""
+    import difflib
+    for key in obj:
+        if key.startswith("_") or key in allowed:
+            continue
+        same_start = [a for a in sorted(allowed) if a[:2] == key[:2].lower()]
+        hint = (difflib.get_close_matches(key, same_start, n=1, cutoff=0.3)
+                or difflib.get_close_matches(key, sorted(allowed), n=1))
+        raise SpecError(f'{where}: unknown field "{key}"'
+                        + (f' (did you mean "{hint[0]}"?)' if hint else
+                           f"; allowed: {sorted(allowed)}"))
+
+
 def validate_spec(spec: dict) -> None:
+    _check_keys(spec, TOP_KEYS, "spec")
+    if spec.get("lang", "en") not in ("en", "id"):
+        raise SpecError('lang must be "en" or "id"')
     for key in ("title", "source", "output"):
         if not spec.get(key):
             raise SpecError(f'spec is missing "{key}"')
@@ -76,11 +102,15 @@ def validate_spec(spec: dict) -> None:
     if len(charts) > MAX_CHARTS:
         raise SpecError(f"{len(charts)} charts requested; the cap is {MAX_CHARTS} on the Dashboard")
     for k in kpis:
+        _check_keys(k, KPI_KEYS, f'KPI "{k.get("label")}"')
+        if k.get("compare") not in (None, "previous_year"):
+            raise SpecError(f'KPI "{k.get("label")}": compare must be "previous_year"')
         if k.get("agg") not in AGGS:
             raise SpecError(f'KPI "{k.get("label")}": agg must be one of {sorted(AGGS)}')
         if k["agg"] != "count" and not k.get("column"):
             raise SpecError(f'KPI "{k.get("label")}": agg "{k["agg"]}" needs a "column"')
     for c in charts:
+        _check_keys(c, CHART_KEYS, f'chart "{c.get("title")}"')
         if c.get("type") not in CHART_TYPES:
             raise SpecError(f'chart "{c.get("title")}": type must be one of {sorted(CHART_TYPES)}')
         if not c.get("x"):
@@ -96,6 +126,7 @@ def validate_spec(spec: dict) -> None:
             raise SpecError(f'chart "{c.get("title")}": bucket must be one of {sorted(BUCKETS)}')
     f = spec.get("filter")
     if f:
+        _check_keys(f, FILTER_KEYS, "filter")
         if not f.get("column"):
             raise SpecError('filter needs a "column"')
         if f.get("by") and f["by"] not in FILTER_BY:
@@ -249,6 +280,27 @@ def expected_value(df: pd.DataFrame, agg: str, y: str | None, where: dict | None
     if agg == "max":
         return py(s.max()) if len(s) else 0
     raise SpecError(f"unknown agg {agg}")
+
+
+def expected_delta(df: pd.DataFrame, agg: str, y: str | None, filter_col: str | None,
+                   filter_sel, filter_is_year: bool):
+    """Same-period change vs the previous year, as the KPI compare formula computes it."""
+    if filter_is_year:
+        year = int(df["_year"].max()) if filter_sel == ALL else int(filter_sel)
+        filter_col, filter_sel = None, ALL
+    else:
+        year = int(df["_year"].max())
+    cutoff = df.loc[df["_year"] == year, "_mnum"].max()
+    if pd.isna(cutoff):
+        return None
+    sub = df[df["_mnum"] <= cutoff]
+    cur = expected_value(sub, agg, y, where={"_year": year}, filter_col=filter_col,
+                         filter_sel=filter_sel)
+    prev = expected_value(sub, agg, y, where={"_year": year - 1}, filter_col=filter_col,
+                          filter_sel=filter_sel)
+    if not prev or cur is None:
+        return None
+    return cur / prev - 1
 
 
 def close(a, b, rel=1e-6, abs_=1e-6) -> bool:

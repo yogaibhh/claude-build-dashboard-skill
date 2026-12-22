@@ -63,3 +63,37 @@ def test_verifier_catches_a_broken_formula(sample_csv, write_spec, tmp_path):
     shutil.copy(out.with_suffix(".manifest.json"), broken.with_suffix(".manifest.json"))
     report = verify(spec_path, xlsx=broken, max_values=1)
     assert report["status"] == "FAIL"
+
+
+@needs_soffice
+@pytest.mark.parametrize("filt", [{"column": "region", "default": "West"},
+                                  {"column": "order_date", "by": "year"}])
+def test_compare_and_default_recalculate_correctly(sample_csv, write_spec, filt):
+    kpis = [{"label": "Revenue", "column": "revenue", "agg": "sum", "compare": "previous_year"},
+            {"label": "Orders", "agg": "count", "compare": "previous_year"},
+            {"label": "Avg price", "column": "unit_price", "agg": "avg",
+             "compare": "previous_year"}]
+    spec_path = write_spec(base_spec(kpis=kpis, filter=filt))
+    build(spec_path)
+    report = verify(spec_path, max_values=3)
+    assert report["status"] == "PASS", report["mismatches"]
+
+
+@needs_soffice
+def test_live_sort_with_ties_and_zeros(tmp_path, write_spec):
+    """Some categories are empty for a filter value, so several bars tie at 0."""
+    rows = []
+    for i in range(60):
+        shop = ["A", "B", "C"][i % 3]
+        cat = {"A": ["x"], "B": ["x", "y", "z"], "C": ["y", "w"]}[shop][i % (1 + (shop == "B") * 2 + (shop == "C"))]
+        rows.append({"shop": shop, "cat": cat, "qty": 5})
+    pd.DataFrame(rows).to_csv(tmp_path / "sales.csv", index=False)
+    spec = {"title": "ties", "source": "sales.csv", "output": "o/t.xlsx",
+            "filter": {"column": "shop"},
+            "kpis": [{"label": "Qty", "column": "qty", "agg": "sum"}],
+            "charts": [{"type": "bar", "title": "By cat", "x": "cat", "y": "qty"},
+                       {"type": "column", "title": "Count by cat", "x": "cat", "agg": "count"}]}
+    spec_path = write_spec(spec)
+    build(spec_path)
+    report = verify(spec_path, max_values=3)
+    assert report["status"] == "PASS", report["mismatches"]

@@ -42,7 +42,15 @@ jobs:
         run: |
           python scripts/build_dashboard.py examples/sample_spec.json
           python scripts/verify_dashboard.py examples/sample_spec.json
+          python scripts/build_dashboard.py examples/sample_spec_id.json
+          python scripts/verify_dashboard.py examples/sample_spec_id.json
           python scripts/render_preview.py examples/dashboard/sample_sales_dashboard.xlsx --pages 1
+      - name: Package the skill for claude.ai
+        run: python scripts/package_skill.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-dashboard-skill-zip
+          path: dist/build-dashboard.zip
       - uses: actions/upload-artifact@v4
         with:
           name: example-dashboard

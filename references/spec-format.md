@@ -33,14 +33,14 @@ relative to the spec file's own folder. A complete, working example is
 | `output` | yes | Where to write the `.xlsx`. A `.manifest.json` is written next to it. |
 | `lang` | no | `en` (default) or `id`: language of the workbook's own labels (hint text, sheet names Insights/Temuan and About/Tentang, month names, "Other"/"Lainnya"). Your titles and labels are used as written. |
 | `date_column` | when any chart or the filter uses dates | Parsed with `pandas.to_datetime(format="mixed")`. Unparseable rows still count in totals but sit in no date bucket (noted on the About sheet). |
-| `filter` | no | `null` for no filter. `{"column": "region"}` for a categorical dropdown, or `{"column": "<date_column>", "by": "year"}` / `"by": "quarter"` for a period dropdown. Optional `label`. At most 30 distinct values. |
+| `filter` | no | `null` for no filter. `{"column": "region"}` for a categorical dropdown, or `{"column": "<date_column>", "by": "year"}` / `"by": "quarter"` for a period dropdown. Optional `label`. Optional `default`: the value the dropdown starts on (default `(All)`), e.g. the latest year; the cached numbers match it. At most 30 distinct values. |
 | `data_columns` | no | Columns to show on the Data sheet (default: all). Columns the dashboard needs are always kept. |
 | `insights_extra` | no | Extra sentences for the Insights sheet, written by you from the data. |
 
 ## KPI cards
 
 ```json
-{"label": "Total Revenue", "column": "revenue", "agg": "sum", "format": "#,##0", "reactive": true, "note": "IDR"}
+{"label": "Total Revenue", "column": "revenue", "agg": "sum", "format": "#,##0", "reactive": true, "note": "IDR", "compare": "previous_year"}
 ```
 
 - `agg`: `sum`, `avg`, `count` (rows; no `column` needed), `min`, `max`.
@@ -48,6 +48,11 @@ relative to the spec file's own folder. A complete, working example is
   `"Rp #,##0"`, `"0.0%"` (for a 0–1 ratio), `"#,##0,,\" jt\""` (millions).
 - `reactive` (default `true` when there is a filter): follows the dropdown.
 - `note`: small line under the value (default: "follows the filter" / "all data").
+- `compare: "previous_year"`: replaces the note with the change against the same months of
+  the year before, e.g. `▲ 6.3% vs same months last year` (green up, red down). "The year"
+  is the selected year with a year filter, otherwise the latest year in the data; "same
+  months" means January up to the last month that year has data, so a half-finished year
+  is compared fairly. Needs `date_column`; not available with a quarter filter.
 
 ## Charts
 
@@ -66,13 +71,19 @@ relative to the spec file's own folder. A complete, working example is
 | `split_by_year` | `line` only, default `true`: with ≥ 2 years and a month/quarter bucket, draws one line per year (light→dark, oldest→newest) over Jan–Dec. |
 | `top_n` | Categorical `x` only, default 10. The rest becomes one "Other" bar for `sum`/`count` (an `avg` has no meaningful "Other", so it is left out). A note is added if "Other" is over 20% of the total. |
 | `other` | Default `true`. `false` shows only the top N, with no "Other" bar. |
+| `sort` | Default `true`. Single-series `bar`/`column` charts that follow the filter re-sort live, largest first, when the dropdown changes ("Other" stays last). `false` keeps the build-time order. |
 | `reactive` | Default `true`, except `line` (a whole-period overview, default `false`). A chart split by the filter's own dimension is always static: filtering it would leave one bar. |
 | `format` | Number format for labels and axis. |
 | `series_name` | Legend name for a single-series chart (default: the title). |
 
-Category order is fixed at build time (largest first by the all-data value); when the
-filter changes, the values update but the bars do not re-sort. Periods are always in
+Which categories make the top N is decided at build time from all data; with a filter, a
+category that is small overall but large in one region can fall into "Other". Stacked and
+grouped charts keep a fixed order so colors don't jump around. Periods are always in
 chronological order.
+
+Unknown fields are rejected with a suggestion (`unknown field "agregate" (did you mean
+"agg"?)`), so a typo never silently falls back to a default. Fields starting with `_` are
+treated as notes and ignored.
 
 ## What the engine guarantees
 
@@ -82,6 +93,8 @@ chronological order.
   values like `A*B`, `Q?`, `>5` or `=x` don't turn into wildcards or comparisons.
 - The build fails (exit code 3) if any chart table or KPI total doesn't reconcile with the
   data within 0.1%.
+- Live sorting uses `SUMPRODUCT` ranks plus `INDEX`/`MATCH`, which Excel, LibreOffice and
+  Google Sheets all support, and ties keep their original order.
 - `verify_dashboard.py` can then prove the formulas give the same numbers for every
   filter value, in a real spreadsheet engine.
 

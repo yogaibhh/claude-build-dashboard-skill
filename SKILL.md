@@ -71,11 +71,13 @@ it with judgment, editing the JSON per `references/spec-format.md`:
 
 - KPI cards (≤ 6): the numbers this user cares about, with clear labels and formats
   (currency, %, millions). Drop cards that mean nothing (an average of an ID, a sum of a
-  rate).
+  rate). With 2+ years of dates, add `"compare": "previous_year"` to the headline cards.
 - Charts (≤ 6): the clearest business reading first. Rename titles in the user's language.
 - Filter (exactly one, or none): the dimension the user will most want to slice by. A
   period (`"by": "year"`) when several years exist and time is the question; otherwise the
   top categorical candidate (2–12 values). If no candidate fits, no filter, and say so.
+  For a year filter, `"default"` set to the latest year usually opens on the most useful
+  view.
 - Anything left out (measures, charts over the cap) is named in the preview, not dropped
   silently. `suggest_spec.py` lists unshown measures under `_not_surfaced`.
 
