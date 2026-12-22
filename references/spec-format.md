@@ -34,6 +34,8 @@ relative to the spec file's own folder. A complete, working example is
 | `theme` | no | `ocean` (default, navy header, blue accent), `forest` (green), `sunset` (plum header, orange accent) or `slate` (charcoal, indigo). Sets the header band, card accents and series colors; the page, cards and text stay neutral. |
 | `lang` | no | `en` (default) or `id`: language of the workbook's own labels (hint text, sheet names Insights/Temuan and About/Tentang, month names, "Other"/"Lainnya"). Your titles and labels are used as written. |
 | `date_column` | when any chart or the filter uses dates | Parsed with `pandas.to_datetime(format="mixed")`. Unparseable rows still count in totals but sit in no date bucket (noted on the About sheet). |
+| `filters` | no | Up to 3 dropdowns at once, e.g. `[{"column": "region"}, {"column": "channel"}, {"column": "order_date", "by": "year"}]`. Each entry takes the same fields as `filter`. They combine with AND. At most one period filter, no dimension twice. Use either `filter` or `filters`. |
+| `map` | no | Indonesian province map on its own sheet (Map / Peta): `{"column": "province", "y": "revenue", "agg": "sum", "title": "...", "format": "..."}`. See below. |
 | `filter` | no | `null` for no filter. `{"column": "region"}` for a categorical dropdown, or `{"column": "<date_column>", "by": "year"}` / `"by": "quarter"` for a period dropdown. Optional `label`. Optional `default`: the value the dropdown starts on (default `(All)`), e.g. the latest year; the cached numbers match it. At most 30 distinct values. |
 | `data_columns` | no | Columns to show on the Data sheet (default: all). Columns the dashboard needs are always kept. |
 | `insights_extra` | no | Extra sentences for the Insights sheet, written by you from the data. |
@@ -85,6 +87,29 @@ chronological order.
 Unknown fields are rejected with a suggestion (`unknown field "agregate" (did you mean
 "agg"?)`), so a typo never silently falls back to a default. Fields starting with `_` are
 treated as notes and ignored.
+
+## Several filters
+
+With `filters`, every Data row gets a hidden 0/1 "match" column:
+`=IF(AND(OR(region="(All)", row_region&""=region&""), OR(channel=...)), 1, 0)`, and every
+cell that follows the filters adds `match = 1` to its `SUMIFS`. A chart split by one of the
+filtered dimensions (e.g. "Revenue by region" with a Region filter) ignores that one filter
+and still follows the others; a chart split by every filtered dimension stays static.
+Year-over-year cards use the year dropdown to pick the year and the others to filter rows.
+With 100k+ rows the match column adds one formula per row; Excel and LibreOffice handle it,
+Google Sheets recalculates more slowly.
+
+## Province map
+
+Real map charts can't be written into an xlsx by any Python library, and LibreOffice and
+Google Sheets wouldn't draw Excel's map chart anyway. So the map is a tile grid: one cell
+per province (all 38), placed roughly where it lies, colored from light to dark by its value
+with a color scale. Every tile is a formula, so it follows the dropdowns like a chart
+(except a filter on the same column). Names are matched loosely: `Jawa Barat`, `JABAR`,
+`West Java`, `Prov. Jawa Barat`, `D.K.I. Jakarta`, `DI Yogyakarta`, `Kep. Bangka Belitung`
+all work. Values that aren't a province are listed in the build notes and left off the map
+(they still count in the KPI cards). `suggest_spec.py` adds a map when most values of a
+column are province names.
 
 ## What the engine guarantees
 

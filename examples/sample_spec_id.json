@@ -1,20 +1,68 @@
 {
   "title": "Dashboard Penjualan (data contoh)",
-  "subtitle": "Data pesanan acak 2023-2025. Pilih tahun di kotak.",
+  "subtitle": "Data pesanan acak 2023-2025. Pilih tahun dan wilayah di kotak.",
   "source": "sample_sales.csv",
   "output": "dashboard/dashboard_penjualan_id.xlsx",
   "lang": "id",
   "theme": "forest",
   "date_column": "order_date",
-  "filter": {"column": "order_date", "by": "year", "label": "Tahun", "default": 2025},
   "kpis": [
-    {"label": "Total Pendapatan", "column": "revenue", "agg": "sum", "format": "\"Rp \"#,##0,,\" jt\"", "compare": "previous_year"},
-    {"label": "Jumlah Pesanan", "agg": "count", "compare": "previous_year"},
-    {"label": "Rata-rata Nilai Pesanan", "column": "revenue", "agg": "avg", "format": "\"Rp \"#,##0"}
+    {
+      "label": "Total Pendapatan",
+      "column": "revenue",
+      "agg": "sum",
+      "format": "\"Rp \"#,##0,,\" jt\"",
+      "compare": "previous_year"
+    },
+    {
+      "label": "Jumlah Pesanan",
+      "agg": "count",
+      "compare": "previous_year"
+    },
+    {
+      "label": "Rata-rata Nilai Pesanan",
+      "column": "revenue",
+      "agg": "avg",
+      "format": "\"Rp \"#,##0"
+    }
   ],
   "charts": [
-    {"type": "column", "title": "Pendapatan per kategori", "x": "category", "y": "revenue", "agg": "sum", "format": "#,##0,,\" jt\""},
-    {"type": "stacked_column", "title": "Pendapatan per wilayah dan kanal", "x": "region", "series": "channel", "y": "revenue", "agg": "sum", "format": "#,##0,,\" jt\""}
+    {
+      "type": "column",
+      "title": "Pendapatan per kategori",
+      "x": "category",
+      "y": "revenue",
+      "agg": "sum",
+      "format": "#,##0,,\" jt\""
+    },
+    {
+      "type": "stacked_column",
+      "title": "Pendapatan per wilayah dan kanal",
+      "x": "region",
+      "series": "channel",
+      "y": "revenue",
+      "agg": "sum",
+      "format": "#,##0,,\" jt\""
+    }
   ],
-  "about": "Data sintetis dari examples/make_sample_data.py. Bukan data perusahaan, pelanggan, atau produk nyata."
+  "about": "Data sintetis dari examples/make_sample_data.py. Bukan data perusahaan, pelanggan, atau produk nyata.",
+  "filters": [
+    {
+      "column": "order_date",
+      "by": "year",
+      "label": "Tahun",
+      "default": 2025
+    },
+    {
+      "column": "region",
+      "label": "Wilayah"
+    }
+  ],
+  "map": {
+    "column": "province",
+    "y": "revenue",
+    "agg": "sum",
+    "title": "Pendapatan per provinsi",
+    "format": "#,##0,,\" jt\""
+  }
 }

@@ -49,7 +49,7 @@ def test_chart_on_filter_dimension_stays_static(sample_csv, write_spec):
 
 def test_no_filter(sample_csv, write_spec):
     m = build(write_spec(base_spec(filter=None)))
-    assert m["filter"] is None
+    assert m["filters"] == []
     assert not any(k["reactive"] for k in m["kpis"])
 
 
@@ -169,3 +169,58 @@ def test_every_theme_builds(sample_csv, write_spec, theme):
 def test_unknown_theme(sample_csv, write_spec):
     with pytest.raises(SpecError, match="theme must be one of"):
         build(write_spec(base_spec(theme="neon")))
+
+
+def test_province_map_sheet(sample_csv, write_spec):
+    spec = base_spec(map={"column": "province", "y": "revenue", "title": "Revenue by province"})
+    m = build(write_spec(spec))
+    wb = load_workbook(m["output"])
+    assert wb.sheetnames[:2] == ["Dashboard", "Map"]
+    tiles = next(t for t in m["tables"] if t["type"] == "map")
+    assert len(tiles["rows"]) == 38 and tiles["reactive"]
+    assert all(c["ok"] for c in m["checks"])
+
+
+def test_province_names_are_matched_loosely():
+    from indonesia_provinces import PROVINCES, province_code
+    assert len({(r, c) for _, _, r, c, _ in PROVINCES}) == 38  # no two tiles overlap
+    for raw, code in [("Jawa Barat", "JABAR"), ("West Java", "JABAR"),
+                      ("D.K.I. Jakarta", "DKI"), ("Prov. Kep. Bangka Belitung", "BABEL"),
+                      ("D.I. Yogyakarta", "DIY"), ("PAPUA BARAT DAYA", "PBD"), ("Mars", None)]:
+        assert province_code(raw) == code, raw
+
+
+def test_map_notes_unknown_names(tmp_path, write_spec):
+    import pandas as pd
+    pd.DataFrame({"prov": ["Jawa Barat", "Bali", "Atlantis", "Bali"],
+                  "amount": [1, 2, 3, 4]}).to_csv(tmp_path / "sales.csv", index=False)
+    spec = {"title": "t", "source": "sales.csv", "output": "o.xlsx",
+            "kpis": [{"label": "a", "column": "amount", "agg": "sum"}],
+            "map": {"column": "prov", "y": "amount"}}
+    m = build(write_spec(spec))
+    assert any("Atlantis" in n for n in m["notes"])
+
+
+def test_map_needs_province_names(tmp_path, write_spec):
+    import pandas as pd
+    pd.DataFrame({"city": ["X", "Y"], "amount": [1, 2]}).to_csv(tmp_path / "sales.csv",
+                                                                 index=False)
+    spec = {"title": "t", "source": "sales.csv", "output": "o.xlsx",
+            "kpis": [{"label": "a", "column": "amount", "agg": "sum"}],
+            "map": {"column": "city", "y": "amount"}}
+    with pytest.raises(SpecError, match="province"):
+        build(write_spec(spec))
+
+
+def test_two_filters_layout_and_rules(sample_csv, write_spec):
+    filters = [{"column": "region"}, {"column": "channel"}]
+    spec = base_spec(filters=filters)
+    spec.pop("filter")
+    m = build(write_spec(spec))
+    assert [f["cell"] for f in m["filters"]] == ["Dashboard!C4", "Dashboard!H4"]
+    with pytest.raises(SpecError, match="either"):
+        build(write_spec(base_spec(filters=filters)))  # "filter" and "filters" together
+    with pytest.raises(SpecError, match="same dimension"):
+        spec2 = base_spec(filters=[{"column": "region"}, {"column": "region"}])
+        spec2.pop("filter")
+        build(write_spec(spec2))

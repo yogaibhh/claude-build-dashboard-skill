@@ -19,8 +19,11 @@ uploaded, Google Sheets. No macros, no add-ins.
 
 ## Highlights
 
-- **A filter that really works.** One dropdown drives `SUMIFS` formulas behind every
-  card and chart. Change it and everything recalculates, in any spreadsheet app.
+- **Filters that really work, up to three at once.** Dropdowns (say Year, Region and
+  Channel) drive the formulas behind every card and chart, like slicers. Change one and
+  everything recalculates, in any spreadsheet app.
+- **A province map of Indonesia.** All 38 provinces as colored tiles that follow the
+  filters; `Jawa Barat`, `JABAR`, `West Java` and `D.K.I. Jakarta` are all recognized.
 - **Year-over-year at a glance.** KPI cards can show `▲ 6.3% vs same months last year`,
   comparing like with like even when the latest year isn't finished.
 - **Bars that re-sort themselves.** Category charts stay largest-first for whatever is
@@ -35,8 +38,15 @@ uploaded, Google Sheets. No macros, no add-ins.
 - **English or Bahasa Indonesia** labels (`"lang": "id"`), number formats like
   `Rp 597 jt` or `1,710.4 M`.
 
-<p align="center"><img src="docs/preview-id.png" alt="Indonesian example with a year filter" width="85%"></p>
-<p align="center"><em>Indonesian labels, the <code>forest</code> theme, a year filter opening on 2025, and rupiah in millions.</em></p>
+<p align="center"><img src="docs/preview-id.png" alt="Indonesian example with year and region filters" width="85%"></p>
+<p align="center"><em>Indonesian labels, the <code>forest</code> theme, Year and Region filters together, rupiah in millions.</em></p>
+
+### Province map
+
+![Revenue by province as a tile map of Indonesia](docs/map.png)
+
+*Each tile is one province, placed roughly where it lies; darker means more. It's a grid of
+cells with a color scale, so it works in Excel, Google Sheets and LibreOffice alike.*
 
 ### Four themes
 
@@ -44,6 +54,25 @@ uploaded, Google Sheets. No macros, no add-ins.
 chart colors. Cards, page and text stay neutral, so every theme stays easy to read.
 
 ![The same dashboard in the ocean, forest, sunset and slate themes](docs/themes.png)
+
+## Compared with Power BI
+
+This is an Excel file, not a BI tool, so here is what you get and what you don't:
+
+| Power BI feature | Here |
+|---|---|
+| Slicers | ✅ Up to 3 dropdowns that combine (AND), e.g. year + region + channel |
+| KPI cards with change vs last year | ✅ Same-months comparison, green ▲ / red ▼ |
+| Bar, column, stacked, line charts | ✅ With live sorting and top N + "Other" |
+| Map visual | 🟡 Province tile map of Indonesia (colored cells). A real geographic map can't be written into an xlsx by any Python library, and LibreOffice and Sheets wouldn't draw Excel's map chart anyway |
+| Click a bar to filter the other visuals (cross-filtering) | ❌ Spreadsheets have no click events without macros; use the dropdowns |
+| Drill-down, tooltips with extra fields | ❌ Not possible in plain cells and charts |
+| Scheduled refresh from a database | 🟡 Rebuild with one command (`build_dashboard.py dashboard_spec.json`); schedule it yourself |
+| Row-level security, sharing in a workspace | ❌ It's a file; share it like any file, or publish to Google Sheets |
+| Pie, donut, 3D | ❌ Left out on purpose: bars read better |
+
+What you get in exchange: one `.xlsx` that opens anywhere, no licence, no macros, and
+numbers checked against pandas for every filter combination.
 
 ## How it works
 
@@ -133,14 +162,16 @@ python scripts/build_dashboard.py out/dashboard_spec.json
 
 ## What's tested, and what isn't
 
-On every push, GitHub Actions runs 36 tests on Python 3.10–3.13 (pandas 2 and 3), plus a
+On every push, GitHub Actions runs 43 tests on Python 3.10–3.13 (pandas 2 and 3), plus a
 job with LibreOffice that recalculates real workbooks:
 
-- every chart type and aggregation, with and without a filter, year and region filters,
+- every chart type and aggregation, with no filter, one filter or three combined, year and
+  region filters, the province map and its name matching,
   a starting selection, top N with and without "Other", Indonesian labels, all four
   themes, csv / xlsx / Parquet input, spec typos;
-- **formula results in LibreOffice for each dropdown value**: KPI cards, year-over-year
-  changes, every chart cell, the live-sorted bars (including ties and empty categories),
+- **formula results in LibreOffice for each dropdown value and for combinations of
+  dropdowns**: KPI cards, year-over-year changes, every chart cell, every map tile, the
+  live-sorted bars (including ties and empty categories),
   and awkward values like `A*B`, `Q?`, `=x`, `>5`;
 - a negative control: a deliberately broken formula must make the verifier fail;
 - building, verifying and rendering both examples, and packaging the zip.
@@ -158,13 +189,14 @@ Not tested automatically, so worth a quick look:
 
 ## Limits
 
-- One filter per dashboard, up to 30 values; up to 6 KPI cards and 6 charts.
+- Up to 3 filters of up to 30 values each; up to 6 KPI cards and 6 charts, plus the map.
+- The map covers Indonesian provinces only (not cities or other countries).
 - No pie, donut or 3D charts, on purpose.
 - Which categories make a top N is decided from all data; a category that is small
   overall can land in "Other" for one filter value.
 - Big files work: 100,000 rows build in under 10 seconds and verify in LibreOffice in
-  about 50 seconds per dropdown value. Formulas over hundreds of thousands of rows
-  recalculate slowly in Excel and Sheets, so aggregate first.
+  about 50 seconds per dropdown value. Each filter setup adds one hidden formula per row,
+  so hundreds of thousands of rows recalculate slowly in Excel and Sheets: aggregate first.
 - Needs row-level data for the filter. With only summary tables, Claude falls back to a
   static dashboard and says so.
 
@@ -176,6 +208,7 @@ scripts/
   profile_for_dashboard.py   column roles, cardinality, filter candidates
   suggest_spec.py            draft plan from the profile
   build_dashboard.py         the engine: plan -> workbook + manifest + sanity check
+  indonesia_provinces.py     38 provinces: tile positions and accepted spellings
   dashboard_core.py          shared reading, validation and expected values
   render_preview.py          Dashboard sheet -> PNG (LibreOffice)
   verify_dashboard.py        recalculate per filter value, compare with pandas
@@ -189,8 +222,11 @@ tests/                       pytest suite (LibreOffice tests skip when it's miss
 ## Ringkasan (Bahasa Indonesia)
 
 Skill ini mengubah file CSV, Excel, Parquet atau JSON menjadi dashboard Excel yang benar-benar
-interaktif: satu dropdown menggerakkan rumus di balik semua kartu KPI dan grafik, ada
-perbandingan dengan periode yang sama tahun lalu, dan grafik batang otomatis terurut.
+interaktif: sampai tiga dropdown (misalnya tahun, wilayah, kanal) menggerakkan rumus di
+balik semua kartu KPI dan grafik, ada perbandingan dengan periode yang sama tahun lalu,
+grafik batang otomatis terurut, dan peta kotak 38 provinsi Indonesia yang ikut filter.
+Fitur Power BI yang butuh klik atau peta geografis asli tidak bisa dibuat di file Excel;
+tabel "Compared with Power BI" di atas menjelaskan apa yang ada dan tidak.
 Claude menunjukkan rencananya dulu dan baru membangun setelah kamu setuju. Label bisa
 berbahasa Indonesia (`"lang": "id"`). Rumusnya diuji di LibreOffice untuk setiap pilihan
 filter; Excel dan Google Sheets belum diuji otomatis.

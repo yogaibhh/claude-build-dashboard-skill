@@ -28,9 +28,12 @@ MAX_SERIES = 8
 
 
 THEMES = ("ocean", "forest", "sunset", "slate")
+MAX_FILTERS = 3
 TOP_KEYS = {"title", "subtitle", "source", "sheet", "output", "lang", "theme", "author", "about",
+            "filters", "map",
             "date_column", "filter", "kpis", "charts", "data_columns", "insights_extra"}
 FILTER_KEYS = {"column", "by", "label", "default"}
+MAP_KEYS = {"column", "y", "agg", "title", "format", "reactive"}
 KPI_KEYS = {"label", "column", "agg", "format", "reactive", "note", "compare"}
 CHART_KEYS = {"type", "title", "x", "y", "agg", "series", "bucket", "split_by_year", "top_n",
               "other", "reactive", "format", "series_name", "sort"}
@@ -127,13 +130,32 @@ def validate_spec(spec: dict) -> None:
             raise SpecError(f'chart "{c.get("title")}": {c["type"]} needs a "series" column')
         if c["type"] == "line" and c.get("bucket", "month") not in BUCKETS:
             raise SpecError(f'chart "{c.get("title")}": bucket must be one of {sorted(BUCKETS)}')
-    f = spec.get("filter")
-    if f:
+    if spec.get("filter") and spec.get("filters"):
+        raise SpecError('use either "filter" (one) or "filters" (a list), not both')
+    fs = spec_filters(spec)
+    if len(fs) > MAX_FILTERS:
+        raise SpecError(f"{len(fs)} filters requested; the cap is {MAX_FILTERS}")
+    for f in fs:
         _check_keys(f, FILTER_KEYS, "filter")
         if not f.get("column"):
             raise SpecError('filter needs a "column"')
         if f.get("by") and f["by"] not in FILTER_BY:
             raise SpecError(f'filter "by" must be one of {sorted(FILTER_BY)}')
+    dims = [filter_dim(f) for f in fs]
+    if len(set(dims)) != len(dims):
+        raise SpecError("two filters use the same dimension")
+    if sum(1 for f in fs if f.get("by")) > 1:
+        raise SpecError("at most one period filter (year or quarter)")
+    m = spec.get("map")
+    if m:
+        _check_keys(m, MAP_KEYS, "map")
+        for key in ("column",):
+            if not m.get(key):
+                raise SpecError(f'map needs a "{key}"')
+        if m.get("agg", "sum") not in AGGS:
+            raise SpecError(f"map: agg must be one of {sorted(AGGS)}")
+        if m.get("agg", "sum") != "count" and not m.get("y"):
+            raise SpecError('map needs a "y" (or "agg": "count")')
 
 
 # ---------------------------------------------------------------- preparing data
@@ -155,8 +177,8 @@ def prepare(df: pd.DataFrame, spec: dict) -> tuple[pd.DataFrame, list[str]]:
     df["_one"] = 1
 
     date_col = spec.get("date_column")
-    needs_date = any(_uses_date(c, spec) for c in spec.get("charts", [])) or (
-        spec.get("filter") and spec["filter"].get("by"))
+    needs_date = any(_uses_date(c, spec) for c in spec.get("charts", [])) or any(
+        f.get("by") for f in spec_filters(spec))
     if needs_date and not date_col:
         raise SpecError('a chart or the filter needs dates, but the spec has no "date_column"')
     if date_col:
@@ -176,6 +198,12 @@ def prepare(df: pd.DataFrame, spec: dict) -> tuple[pd.DataFrame, list[str]]:
         df["_yq_label"] = [f"{d.year}-Q{d.quarter}" if pd.notna(d) else None for d in dt]
         df["_ym_label"] = [f"{d.year}-{d.month:02d}" if pd.notna(d) else None for d in dt]
 
+    if spec.get("map"):
+        from indonesia_provinces import province_code
+        col = spec["map"]["column"]
+        if col not in df.columns:
+            raise SpecError(f'map column "{col}" is not in the data')
+        df["_prov"] = df[col].map(province_code)
     for col in _dimension_columns(spec):
         if col not in df.columns:
             raise SpecError(f'column "{col}" is not in the data')
@@ -200,10 +228,20 @@ def col_of(name: str) -> str:
     return PSEUDO.get(name, name)
 
 
-def filter_column(spec: dict) -> str | None:
-    f = spec.get("filter")
-    if not f:
-        return None
+def spec_filters(spec: dict) -> list[dict]:
+    """The spec's filters as a list: "filters": [...] or the single "filter": {...}."""
+    if spec.get("filters"):
+        return list(spec["filters"])
+    return [spec["filter"]] if spec.get("filter") else []
+
+
+def filter_dim(f: dict) -> str:
+    """The dimension a filter slices, in chart terms (@year, @quarter or a column)."""
+    return {"year": "@year", "quarter": "@quarter"}.get(f.get("by"), f["column"])
+
+
+def filter_column(f: dict) -> str:
+    """The dataframe column a filter compares against."""
     if f.get("by") == "year":
         return "_year"
     if f.get("by") == "quarter":
@@ -211,15 +249,13 @@ def filter_column(spec: dict) -> str | None:
     return col_of(f["column"])
 
 
-def filter_values(df: pd.DataFrame, spec: dict) -> list:
-    fc = filter_column(spec)
-    if not fc:
-        return []
+def filter_values(df: pd.DataFrame, f: dict) -> list:
+    fc = filter_column(f)
     vals = [v for v in df[fc].dropna().unique().tolist()]
     vals = sorted(vals, key=lambda v: (str(type(v)), v))
     if len(vals) > MAX_FILTER_VALUES:
-        raise SpecError(f"filter has {len(vals)} distinct values; a dropdown above "
-                        f"{MAX_FILTER_VALUES} options is unusable, pick another dimension")
+        raise SpecError(f'filter "{f["column"]}" has {len(vals)} distinct values; a dropdown '
+                        f"above {MAX_FILTER_VALUES} options is unusable, pick another dimension")
     return [py(v) for v in vals]
 
 
@@ -234,9 +270,11 @@ def _dimension_columns(spec: dict) -> list[str]:
         for k in ("series",) + (() if c["type"] == "line" else ("x",)):
             if c.get(k) and not str(c[k]).startswith("@"):
                 cols.append(c[k])
-    f = spec.get("filter")
-    if f and not f.get("by"):
-        cols.append(f["column"])
+    for f in spec_filters(spec):
+        if not f.get("by"):
+            cols.append(f["column"])
+    if spec.get("map"):
+        cols.append(spec["map"]["column"])
     return list(dict.fromkeys(cols))
 
 
@@ -259,13 +297,33 @@ def py(v):
     return v
 
 
+def text_key(v) -> str:
+    """How a value reads as text in a spreadsheet (value & ""): 5.0 -> "5", 2024 -> "2024".
+    The filter formulas compare text to text, so numbers and numeric text match."""
+    if v is None or (isinstance(v, float) and math.isnan(v)):
+        return ""
+    if hasattr(v, "item"):
+        v = v.item()
+    if isinstance(v, bool):
+        return "TRUE" if v else "FALSE"
+    if isinstance(v, (int, float)) and float(v).is_integer():
+        return str(int(v))
+    return str(v).lower()  # spreadsheet "=" ignores case
+
+
 def expected_value(df: pd.DataFrame, agg: str, y: str | None, where: dict | None = None,
-                   exclude: dict | None = None, filter_col: str | None = None,
-                   filter_sel=ALL):
-    """What the spreadsheet formula for one cell should evaluate to."""
+                   exclude: dict | None = None, filters: list | None = None,
+                   include: dict | None = None):
+    """What the spreadsheet formula for one cell should evaluate to.
+
+    filters: [(column, selection), ...] for the dropdowns this cell follows; (All) = no-op.
+    include: {column: [values]} keeps rows whose value is any of these."""
     mask = pd.Series(True, index=df.index)
-    if filter_col and filter_sel != ALL:
-        mask &= df[filter_col] == filter_sel
+    for col, sel in (filters or []):
+        if sel != ALL:
+            mask &= df[col].map(text_key) == text_key(sel)
+    for col, vals in (include or {}).items():
+        mask &= df[col].isin(vals)
     for col, val in (where or {}).items():
         mask &= df[col] == val
     for col, vals in (exclude or {}).items():
@@ -285,22 +343,22 @@ def expected_value(df: pd.DataFrame, agg: str, y: str | None, where: dict | None
     raise SpecError(f"unknown agg {agg}")
 
 
-def expected_delta(df: pd.DataFrame, agg: str, y: str | None, filter_col: str | None,
-                   filter_sel, filter_is_year: bool):
-    """Same-period change vs the previous year, as the KPI compare formula computes it."""
-    if filter_is_year:
-        year = int(df["_year"].max()) if filter_sel == ALL else int(filter_sel)
-        filter_col, filter_sel = None, ALL
+def expected_delta(df: pd.DataFrame, agg: str, y: str | None, filters: list | None,
+                   year_sel=None):
+    """Same-period change vs the previous year, as the KPI compare formula computes it.
+
+    filters: the non-year dropdowns the card follows; year_sel: the year dropdown's value
+    (None when there is no year filter or the card ignores it)."""
+    if year_sel is not None and year_sel != ALL:
+        year = int(year_sel)
     else:
         year = int(df["_year"].max())
     cutoff = df.loc[df["_year"] == year, "_mnum"].max()
     if pd.isna(cutoff):
         return None
     sub = df[df["_mnum"] <= cutoff]
-    cur = expected_value(sub, agg, y, where={"_year": year}, filter_col=filter_col,
-                         filter_sel=filter_sel)
-    prev = expected_value(sub, agg, y, where={"_year": year - 1}, filter_col=filter_col,
-                          filter_sel=filter_sel)
+    cur = expected_value(sub, agg, y, where={"_year": year}, filters=filters)
+    prev = expected_value(sub, agg, y, where={"_year": year - 1}, filters=filters)
     if not prev or cur is None:
         return None
     return cur / prev - 1

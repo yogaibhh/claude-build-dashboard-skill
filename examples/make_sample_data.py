@@ -24,6 +24,21 @@ CATEGORIES = {
     "Frozen": (20_000, 70_000),
 }
 PRODUCTS_PER_CATEGORY = 5
+# province per region, with rough weights, so the map example has something to show
+PROVINCES_BY_REGION = {
+    "North": [("Aceh", 2), ("Sumatera Utara", 5), ("Riau", 3), ("Kepulauan Riau", 1),
+              ("Kalimantan Utara", 1), ("Sulawesi Utara", 1), ("Gorontalo", 1),
+              ("Maluku Utara", 1)],
+    "South": [("Lampung", 3), ("Sumatera Selatan", 3), ("Bengkulu", 1),
+              ("Kepulauan Bangka Belitung", 1), ("Bali", 2), ("Nusa Tenggara Barat", 2),
+              ("Nusa Tenggara Timur", 2), ("Sulawesi Selatan", 3)],
+    "East": [("Jawa Timur", 8), ("Kalimantan Timur", 2), ("Sulawesi Tengah", 1),
+             ("Sulawesi Tenggara", 1), ("Maluku", 1), ("Papua", 1), ("Papua Barat", 1),
+             ("Papua Selatan", 1)],
+    "West": [("DKI Jakarta", 6), ("Jawa Barat", 9), ("Banten", 3), ("Jawa Tengah", 7),
+             ("DI Yogyakarta", 2), ("Sumatera Barat", 2), ("Jambi", 1),
+             ("Kalimantan Barat", 2)],
+}
 
 
 def generate(rows: int, seed: int) -> list[dict]:
@@ -43,10 +58,13 @@ def generate(rows: int, seed: int) -> list[dict]:
         channel = rng.choices(CHANNELS, weights=[5, 3 + (d.year - 2023), 2])[0]
         discount = rng.choice([0, 0, 0, 5, 10, 15])
         revenue = round(units * price * growth * (1 - discount / 100))
+        region = rng.choices(REGIONS, weights=[4, 3, 2, 2])[0]
+        names, weights = zip(*PROVINCES_BY_REGION[region])
         out.append({
             "order_id": f"ORD-{i + 1:05d}",
             "order_date": d.isoformat(),
-            "region": rng.choices(REGIONS, weights=[4, 3, 2, 2])[0],
+            "region": region,
+            "province": rng.choices(names, weights=weights)[0],
             "channel": channel,
             "category": category,
             "product": product,

@@ -73,11 +73,14 @@ it with judgment, editing the JSON per `references/spec-format.md`:
   (currency, %, millions). Drop cards that mean nothing (an average of an ID, a sum of a
   rate). With 2+ years of dates, add `"compare": "previous_year"` to the headline cards.
 - Charts (≤ 6): the clearest business reading first. Rename titles in the user's language.
-- Filter (exactly one, or none): the dimension the user will most want to slice by. A
+- Filters (up to 3 with `"filters"`, or one with `"filter"`, or none): the dimensions the
+  user will most want to slice by; two is usually right (e.g. year + region). A
   period (`"by": "year"`) when several years exist and time is the question; otherwise the
   top categorical candidate (2–12 values). If no candidate fits, no filter, and say so.
   For a year filter, `"default"` set to the latest year usually opens on the most useful
   view.
+- A column of Indonesian province names gets the province map (`"map"`); say in the plan
+  that it is a colored tile grid on its own sheet, not a geographic map.
 - Anything left out (measures, charts over the cap) is named in the preview, not dropped
   silently. `suggest_spec.py` lists unshown measures under `_not_surfaced`.
 
@@ -89,7 +92,8 @@ Post the plan in chat, concretely, and wait:
 KPI cards: Total Revenue (sum) | Orders (count) | Avg Order Value (avg) | Largest Order (max)
 Charts: Monthly revenue by year (line, static overview) | Revenue by category (bar, follows filter)
         | Revenue by channel and year (stacked column, follows filter) | Top 10 products (bar, follows filter)
-Filter: Region (All / East / North / South / West): drives all cards and every chart except the trend
+Filters: Region (All / East / North / South / West) + Year (opens on 2025): drive all cards and charts except the trend
+Map: Revenue by province (tile map on the Map sheet, follows both filters)
 Not shown: unit_price (available)
 Output: <output_dir>/sales_dashboard.xlsx (+ Google Sheets, since --sheets was requested)
 ```
@@ -127,8 +131,8 @@ LibreOffice is not installed, and say so.
 
 `python SKILL_DIR/scripts/verify_dashboard.py <output_dir>/dashboard_spec.json`
 
-Recalculates the workbook in LibreOffice for (All) and each filter value and compares
-every KPI and chart cell with pandas. Exit 0 = PASS. Exit 1 = a formula disagrees: fix
+Recalculates the workbook in LibreOffice for (All), each filter value and combinations of
+the filters, and compares every KPI, chart and map cell with pandas. Exit 0 = PASS. Exit 1 = a formula disagrees: fix
 before handing over. Exit 4 = LibreOffice missing: the dashboard is still usable, but
 report "filter not verified in a spreadsheet engine on this machine" (the cached numbers
 are still checked by Step 5).
