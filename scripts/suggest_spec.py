@@ -14,7 +14,11 @@ import argparse
 import json
 import os
 import re
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from indonesia_provinces import province_code  # noqa: E402
 
 RELEVANCE = [
     re.compile(r"revenue|sales|amount|total|gmv|omzet|pendapatan|penjualan|nilai", re.I),
@@ -130,6 +134,13 @@ def suggest(profile: dict, title: str | None = None, lang: str = "en",
                                "title": f"{nice(y)} by {nice(a['name'])} and {nice(b['name'])}",
                                "x": a["name"], "series": b["name"], "y": y, "agg": p_agg})
     spec["charts"] = charts[:MAX_CHARTS]
+    # a column of Indonesian province names gets the province map
+    for c in cats + [c for c in cols if c["role"] == "identifier"]:
+        vals = c.get("values") or []
+        if vals and sum(province_code(v) is not None for v in vals) / len(vals) >= 0.6:
+            spec["map"] = {"column": c["name"], "y": y, "agg": p_agg,
+                           "title": f"{nice(y)} by province"}
+            break
     not_shown = [m["name"] for m in measures[MAX_KPIS - 1:]]
     if not_shown:
         spec["_not_surfaced"] = not_shown

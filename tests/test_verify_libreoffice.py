@@ -97,3 +97,42 @@ def test_live_sort_with_ties_and_zeros(tmp_path, write_spec):
     build(spec_path)
     report = verify(spec_path, max_values=3)
     assert report["status"] == "PASS", report["mismatches"]
+
+
+@needs_soffice
+def test_three_filters_combined(sample_csv, write_spec):
+    """Region + channel + year dropdowns at once, including a chart split by one of them
+    (it ignores that filter and follows the other two) and year-over-year cards."""
+    kpis = [{"label": "Revenue", "column": "revenue", "agg": "sum", "compare": "previous_year"},
+            {"label": "Orders", "agg": "count"},
+            {"label": "Avg price", "column": "unit_price", "agg": "avg"}]
+    charts = [{"type": "column", "title": "By region", "x": "region", "y": "revenue"},
+              {"type": "bar", "title": "By category", "x": "category", "y": "revenue"},
+              {"type": "stacked_column", "title": "Channel x category", "x": "channel",
+               "series": "category", "y": "revenue"}]
+    filters = [{"column": "region"}, {"column": "channel", "default": "Retail"},
+               {"column": "order_date", "by": "year"}]
+    spec = base_spec(kpis=kpis, charts=charts, filter=None, filters=filters)
+    spec.pop("filter")
+    spec_path = write_spec(spec)
+    m = build(spec_path)
+    by_region = m["tables"][0]
+    assert by_region["reactive"] and by_region["filters"] == [1, 2]
+    report = verify(spec_path, max_values=2)
+    assert report["status"] == "PASS", report["mismatches"]
+    assert len(report["selections"]) >= 7
+
+
+@needs_soffice
+def test_map_follows_filters(sample_csv, write_spec):
+    filters = [{"column": "channel"}, {"column": "region", "default": "West"}]
+    spec = base_spec(filters=filters,
+                     map={"column": "province", "y": "revenue"},
+                     kpis=[{"label": "Revenue", "column": "revenue", "agg": "sum"}],
+                     charts=[{"type": "bar", "title": "By category", "x": "category",
+                              "y": "revenue"}])
+    spec.pop("filter")
+    spec_path = write_spec(spec)
+    build(spec_path)
+    report = verify(spec_path, max_values=2)
+    assert report["status"] == "PASS", report["mismatches"]
