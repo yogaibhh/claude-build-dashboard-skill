@@ -43,20 +43,20 @@ FONT = "Calibri"
 # (page, cards, text) stays neutral so any theme reads well.
 THEMES = {
     "ocean": {"header": "#0F2747", "header_sub": "#A9BEDB", "accent": "#2A78D6",
-              "palette": ["#2A78D6", "#1BAF7A", "#EDA100", "#7A5CC7", "#E0663A", "#3E8E9E",
-                          "#C2417F", "#8A8F3C"],
+              "palette": ["#2A78D6", "#8DB3E2", "#4B5563", "#B8C2CC", "#1D4E89", "#D7E3F2",
+                          "#7B8794", "#E5E7EB"],
               "ramp": ("#A7C9F2", "#0D366B")},
     "forest": {"header": "#123D26", "header_sub": "#A6CBB3", "accent": "#1B7A4A",
-               "palette": ["#1B7A4A", "#E0A21B", "#2F7FB8", "#C2553A", "#6E8B3D", "#7A5CC7",
-                           "#3E8E9E", "#C2417F"],
+               "palette": ["#1B7A4A", "#8CC3A3", "#4B5563", "#B8C2CC", "#0E4A2B", "#D2E8DA",
+                           "#7B8794", "#E5E7EB"],
                "ramp": ("#A6D8B8", "#0E4A2B")},
     "sunset": {"header": "#3B1F3F", "header_sub": "#D6B6CF", "accent": "#E0663A",
-               "palette": ["#E0663A", "#2A78D6", "#EDA100", "#7A5CC7", "#1BAF7A", "#C2417F",
-                           "#3E8E9E", "#8A8F3C"],
+               "palette": ["#D9622B", "#F0B08F", "#4B5563", "#B8C2CC", "#8A2E12", "#F8DCCB",
+                           "#7B8794", "#E5E7EB"],
                "ramp": ("#F6C1A6", "#8A2E12")},
     "slate": {"header": "#1F2937", "header_sub": "#B6BFCC", "accent": "#4F46E5",
-              "palette": ["#4F46E5", "#0EA5A4", "#F59E0B", "#EC4899", "#10B981", "#6366F1",
-                          "#64748B", "#EF4444"],
+              "palette": ["#4F46E5", "#A5A1F2", "#4B5563", "#B8C2CC", "#312E81", "#DCDAFB",
+                          "#7B8794", "#E5E7EB"],
               "ramp": ("#C7D2FE", "#312E81")},
 }
 
@@ -74,26 +74,28 @@ KPI_TOP = 7
 
 TEXT = {
     "en": {"filter": "Filter", "all_data": "all data", "follows": "follows the filter",
-           "hint": "Pick a value in the box. Cards and charts marked ● follow it.",
-           "sec_kpi": "KEY NUMBERS", "sec_charts": "TRENDS & BREAKDOWN",
+           "hint": "Everything follows these filters, except what says \"all data\".",
+           "sec_kpi": "Key numbers", "sec_charts": "Trends and breakdown",
+           "all_data_title": " (all data)",
            "map": "Map", "map_note": "Follows the dropdowns on the Dashboard sheet{skip}.",
            "map_legend": "Lighter = lower, darker = higher. Each tile is one province.",
            "map_link": "Province map on the Map sheet.",
            "insights": "Insights", "about": "About", "other": "Other",
            "computed_on_all": "Computed on all data (the filter does not change this sheet).",
-           "delta_fmt": '"▲ "0.0%" vs same months last year";"▼ "0.0%" vs same months last year";"0.0% vs same months last year"',
+           "delta_fmt": '+0.0%" vs same months last year";-0.0%" vs same months last year";0.0%" vs same months last year"',
            "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
                       "Nov", "Dec"]},
     "id": {"filter": "Filter", "all_data": "semua data", "follows": "ikut filter",
-           "hint": "Pilih nilai di kotak. Kartu dan grafik bertanda ● ikut berubah.",
-           "sec_kpi": "ANGKA UTAMA", "sec_charts": "TREN & RINCIAN",
+           "hint": "Semua ikut filter ini, kecuali yang bertulisan \"semua data\".",
+           "sec_kpi": "Angka utama", "sec_charts": "Tren dan rincian",
+           "all_data_title": " (semua data)",
            "map": "Peta", "map_note": "Ikut dropdown di sheet Dashboard{skip}.",
            "map_legend": "Makin terang = makin kecil, makin gelap = makin besar. Satu kotak = "
                          "satu provinsi.",
            "map_link": "Peta provinsi ada di sheet Peta.",
            "insights": "Temuan", "about": "Tentang", "other": "Lainnya",
            "computed_on_all": "Dihitung dari semua data (filter tidak mengubah sheet ini).",
-           "delta_fmt": '"▲ "0.0%" vs periode sama tahun lalu";"▼ "0.0%" vs periode sama tahun lalu";"0.0% vs periode sama tahun lalu"',
+           "delta_fmt": '+0.0%" vs periode sama tahun lalu";-0.0%" vs periode sama tahun lalu";0.0%" vs periode sama tahun lalu"',
            "months": ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt",
                       "Nov", "Des"]},
 }
@@ -406,7 +408,7 @@ class Builder:
 
     def section(self, row: int, text: str):
         self.dash.set_row(row, 18)
-        self.dash.write(row, 1, text, self.f(bold=True, font_size=9, font_color=MUTED,
+        self.dash.write(row, 1, text, self.f(bold=True, font_size=10, font_color=INK_2,
                                              bg_color=PAGE_BG, valign="bottom"))
 
     def write_kpis(self):
@@ -423,17 +425,17 @@ class Builder:
             col = CARD_COLS[i % 3]
             for r, h in zip(range(row, row + 5), (24, 22, 22, 20, 14)):
                 ws.set_row(r, h, self.f(bg_color=PAGE_BG) if r == row + 4 else None)
-            accent = self.t["palette"][i % len(self.t["palette"])]
+            accent = self.t["accent"]
             reactive = k.get("reactive", True) and bool(self.filters)
             agg, y = k["agg"], k.get("column")
             num_fmt = k.get("format") or ("#,##0.00" if agg == "avg" else "#,##0")
-            lab = self.f(**base, **side, top=5, top_color=accent, bold=True, font_size=9,
+            lab = self.f(**base, **side, top=2, top_color=accent, font_size=9,
                          font_color=INK_2)
             val = self.f(**base, **side, font_size=22, bold=True, font_color=INK,
                          num_format=num_fmt)
             sub = self.f(**base, **side, bottom=1, bottom_color=CARD_BORDER, font_size=8,
                          font_color=MUTED)
-            title = ("● " if reactive else "") + k["label"]
+            title = k["label"]
             ws.merge_range(row, col, row, col + 3, title, lab)
             cached = self.cache(agg, y, reactive)
             ws.merge_range(row + 1, col, row + 2, col + 3, "", val)
@@ -446,7 +448,7 @@ class Builder:
                 formula, cached_delta, cinfo = self.compare_formula(agg, y, reactive)
                 entry.update(cinfo)
                 dfmt = self.f(**base, **side, bottom=1, bottom_color=CARD_BORDER, font_size=9,
-                              bold=True, font_color=INK_2, num_format=self.lang["delta_fmt"])
+                              font_color=INK_2, num_format=self.lang["delta_fmt"])
                 ws.merge_range(row + 3, col, row + 3, col + 3, "", dfmt)
                 ws.write_formula(row + 3, col, formula, dfmt,
                                  "" if cached_delta is None else cached_delta)
@@ -459,7 +461,7 @@ class Builder:
                 entry["compare_cell"] = f"{DASH}!{xl_rowcol_to_cell(row + 3, col)}"
                 entry["compare_cached"] = cached_delta
             else:
-                note = k.get("note") or (self.lang["follows"] if reactive
+                note = k.get("note") or ("" if reactive or not self.filters
                                          else self.lang["all_data"])
                 ws.merge_range(row + 3, col, row + 3, col + 3, note, sub)
             self.manifest["kpis"].append(entry)
@@ -729,9 +731,9 @@ class Builder:
                 s["data_labels"] = {"value": True, "num_format": num_fmt,
                                     "font": {"name": FONT, "size": 9, "color": INK_2}}
             ch.add_series(s)
-        mark = "● " if reactive else ""
-        ch.set_title({"name": mark + c["title"], "overlay": False,
-                      "name_font": {"name": FONT, "size": 12, "bold": True, "color": INK}})
+        suffix = self.lang["all_data_title"] if self.filters and not reactive else ""
+        ch.set_title({"name": c["title"] + suffix, "overlay": False,
+                      "name_font": {"name": FONT, "size": 11, "bold": True, "color": INK}})
         ch.set_chartarea({"border": {"color": CARD_BORDER, "width": 0.75},
                           "fill": {"color": "#FFFFFF"}})
         ch.set_plotarea({"border": {"none": True}, "fill": {"none": True}})
@@ -794,7 +796,7 @@ class Builder:
         band = self.f(bg_color=th["header"])
         ws.set_row(0, 34, band)
         ws.set_row(1, 18, band)
-        ws.write(0, 1, ("● " if reactive else "") + title,
+        ws.write(0, 1, title,
                  self.f(font_size=16, bold=True, font_color="#FFFFFF", bg_color=th["header"],
                         valign="bottom"))
         skipped = ""

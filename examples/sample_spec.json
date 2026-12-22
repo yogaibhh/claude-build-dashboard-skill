@@ -85,7 +85,7 @@
     },
     {
       "type": "column",
-      "title": "Revenue by region (static)",
+      "title": "Revenue by region",
       "x": "region",
       "y": "revenue",
       "agg": "sum",
