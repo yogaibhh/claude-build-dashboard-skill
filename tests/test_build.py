@@ -155,3 +155,17 @@ def test_sort_can_be_turned_off(sample_csv, write_spec):
                "sort": False}]
     m = build(write_spec(base_spec(charts=charts)))
     assert m["tables"][0]["sorted"] is None
+
+
+@pytest.mark.parametrize("theme", ["ocean", "forest", "sunset", "slate"])
+def test_every_theme_builds(sample_csv, write_spec, theme):
+    m = build(write_spec(base_spec(theme=theme), f"{theme}.json"))
+    assert all(c["ok"] for c in m["checks"])
+    ws = load_workbook(m["output"])["Dashboard"]
+    assert ws["B1"].font.color.rgb.endswith("FFFFFF")  # white title on the header band
+    assert ws.print_area
+
+
+def test_unknown_theme(sample_csv, write_spec):
+    with pytest.raises(SpecError, match="theme must be one of"):
+        build(write_spec(base_spec(theme="neon")))

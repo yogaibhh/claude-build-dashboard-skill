@@ -1,9 +1,10 @@
 {
   "title": "Dashboard Penjualan (data contoh)",
-  "subtitle": "Data pesanan acak 2023-2025. Pilih tahun di sel kuning.",
+  "subtitle": "Data pesanan acak 2023-2025. Pilih tahun di kotak.",
   "source": "sample_sales.csv",
   "output": "dashboard/dashboard_penjualan_id.xlsx",
   "lang": "id",
+  "theme": "forest",
   "date_column": "order_date",
   "filter": {"column": "order_date", "by": "year", "label": "Tahun", "default": 2025},
   "kpis": [

@@ -4,6 +4,16 @@
 follows it automatically. Read this file only when writing a custom fallback script
 (SKILL.md, Step 5), so that custom parts look like they came from the same hand.
 
+## Layout the engine uses
+
+A colored header band (title, subtitle, filter box) on a light gray page (`#F2F4F8`),
+then "KEY NUMBERS" with white KPI cards in a 3-column grid (thin border, a 5 px colored top
+edge per card, left-aligned label, 22 pt value, a note or ▲/▼ change line), then
+"TRENDS & BREAKDOWN" with white chart cards two per row, light dashed gridlines and no
+plot border. Colors come from four themes (`ocean`, `forest`, `sunset`, `slate`) in
+`build_dashboard.py`; the palette below is the `ocean` theme. Match this in a custom
+fallback script.
+
 ## Palette (reuse verbatim unless the data demands a different accent)
 
 ```python

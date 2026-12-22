@@ -30,11 +30,20 @@ uploaded, Google Sheets. No macros, no add-ins.
 - **It proves its own numbers.** The build fails if totals don't reconcile, and a verifier
   recalculates the workbook in LibreOffice for every dropdown value and compares each cell
   with pandas.
+- **Looks finished out of the box.** A colored header with the filter box, white KPI cards
+  with accent edges, chart cards on a light page, in one of four themes.
 - **English or Bahasa Indonesia** labels (`"lang": "id"`), number formats like
   `Rp 597 jt` or `1,710.4 M`.
 
 <p align="center"><img src="docs/preview-id.png" alt="Indonesian example with a year filter" width="85%"></p>
-<p align="center"><em>Indonesian labels, a year filter opening on 2025, and rupiah in millions.</em></p>
+<p align="center"><em>Indonesian labels, the <code>forest</code> theme, a year filter opening on 2025, and rupiah in millions.</em></p>
+
+### Four themes
+
+`"theme": "ocean" | "forest" | "sunset" | "slate"` changes the header band, card accents and
+chart colors. Cards, page and text stay neutral, so every theme stays easy to read.
+
+![The same dashboard in the ocean, forest, sunset and slate themes](docs/themes.png)
 
 ## How it works
 
@@ -124,12 +133,12 @@ python scripts/build_dashboard.py out/dashboard_spec.json
 
 ## What's tested, and what isn't
 
-On every push, GitHub Actions runs 31 tests on Python 3.10–3.13 (pandas 2 and 3), plus a
+On every push, GitHub Actions runs 36 tests on Python 3.10–3.13 (pandas 2 and 3), plus a
 job with LibreOffice that recalculates real workbooks:
 
 - every chart type and aggregation, with and without a filter, year and region filters,
-  a starting selection, top N with and without "Other", Indonesian labels, csv / xlsx /
-  Parquet input, spec typos;
+  a starting selection, top N with and without "Other", Indonesian labels, all four
+  themes, csv / xlsx / Parquet input, spec typos;
 - **formula results in LibreOffice for each dropdown value**: KPI cards, year-over-year
   changes, every chart cell, the live-sorted bars (including ties and empty categories),
   and awkward values like `A*B`, `Q?`, `=x`, `>5`;
