@@ -7,9 +7,7 @@ follows it automatically. Read this file only when writing a custom fallback scr
 ## Layout the engine uses
 
 A colored header band (title, subtitle, filter box) on a light gray page (`#F2F4F8`),
-then "KEY NUMBERS" with white KPI cards in a 3-column grid (thin border, a 5 px colored top
-edge per card, left-aligned label, 22 pt value, a note or ▲/▼ change line), then
-"TRENDS & BREAKDOWN" with white chart cards two per row, light dashed gridlines and no
+then "Key numbers" with white KPI cards in a 3-column grid (thin border, a 2 px top edge in the theme accent, left-aligned label, 22 pt value, an optional note or "+6.3% vs same months last year" line), then "Trends and breakdown" with white chart cards two per row, light dashed gridlines and no
 plot border. Colors come from four themes (`ocean`, `forest`, `sunset`, `slate`) in
 `build_dashboard.py`; the palette below is the `ocean` theme. Match this in a custom
 fallback script.

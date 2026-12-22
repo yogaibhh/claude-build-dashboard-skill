@@ -50,9 +50,9 @@ relative to the spec file's own folder. A complete, working example is
 - `format`: Excel number format. Default `#,##0` (`#,##0.00` for `avg`). Examples:
   `"Rp #,##0"`, `"0.0%"` (for a 0–1 ratio), `"#,##0,,\" jt\""` (millions).
 - `reactive` (default `true` when there is a filter): follows the dropdown.
-- `note`: small line under the value (default: "follows the filter" / "all data").
+- `note`: small line under the value. Default: empty for cards that follow the filters, "all data" for cards that don't (only when the dashboard has filters).
 - `compare: "previous_year"`: replaces the note with the change against the same months of
-  the year before, e.g. `▲ 6.3% vs same months last year` (green up, red down). "The year"
+  the year before, e.g. `+6.3% vs same months last year` (green up, red down). "The year"
   is the selected year with a year filter, otherwise the latest year in the data; "same
   months" means January up to the last month that year has data, so a half-finished year
   is compared fairly. Needs `date_column`; not available with a quarter filter.
@@ -66,7 +66,7 @@ relative to the spec file's own folder. A complete, working example is
 | Field | Meaning |
 |---|---|
 | `type` | `line`, `bar` (horizontal), `column`, `stacked_column`, `grouped_column`. No pie, donut or 3D, on purpose (see chart-selection-rules.md). |
-| `title` | Chart title. Charts that follow the filter get a ● in front automatically. |
+| `title` | Chart title. When the dashboard has filters, charts that ignore them get " (all data)" added automatically. |
 | `x` | Category column. For `line` it is the date column. `@year`, `@quarter`, `@month` use periods derived from `date_column`. |
 | `y`, `agg` | Measure and aggregation, same as KPI cards (`count` needs no `y`). |
 | `series` | Second dimension for `stacked_column` / `grouped_column` (≤ 8 values), e.g. `"channel"` or `"@year"`. |
